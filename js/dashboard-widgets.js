@@ -763,7 +763,7 @@ function bestTimes(runs) {
 /**
  * Performance meter: a speed dial with every timed run next to it (0-100, 0-120, 80-120, 100-200, 0-200 and the
  * quarter mile with its trap speed), then the 0-10 ... 0-120 splits of the latest launch. The latest result is
- * highlighted; runs start on their own (see GpsTracker), and Stop timing drops a false start.
+ * highlighted; runs start on their own (see GpsTracker) unless timing is paused with the button.
  */
 const performanceWidget = {
   id: "performance",
@@ -801,9 +801,9 @@ const performanceWidget = {
     });
     const note = el("p", "widget-note", "Waiting for GPS...");
     const actions = el("div", "button-row");
-    const stop = el("button", "btn btn--ghost btn--compact", "Stop timing");
-    stop.type = "button";
-    actions.append(stop);
+    const toggle = el("button", "btn btn--ghost btn--compact", "Pause timing");
+    toggle.type = "button";
+    actions.append(toggle);
     layout.append(dial, list);
     body.append(layout, splitsGrid, note, actions);
 
@@ -895,7 +895,6 @@ const performanceWidget = {
           row.time.textContent = row.last;
         }
       });
-      stop.disabled = !running;
       if (running && !ticker) ticker = setInterval(renderTimes, 100);
       if (!running && ticker) {
         clearInterval(ticker);
@@ -903,13 +902,16 @@ const performanceWidget = {
       }
     };
 
-    stop.addEventListener("click", () => ctx.gps.cancelRuns());
+    toggle.addEventListener("click", () => ctx.gps.setTimingPaused(!state.timingPaused));
 
     const update = (next) => {
       state = next;
       kmh = Number.isFinite(state.fix?.kmh) ? state.fix.kmh : 0;
       speed.textContent = Number.isFinite(state.fix?.kmh) ? kmh.toFixed(1) : "--";
-      note.textContent = state.error || (state.fix ? "Runs start on their own: stop the car for 0-100, 0-200 and 1/4 mile." : "Waiting for GPS...");
+      toggle.textContent = state.timingPaused ? "Resume timing" : "Pause timing";
+      if (state.error) note.textContent = state.error;
+      else if (state.timingPaused) note.textContent = "Timing is paused: nothing is measured or saved.";
+      else note.textContent = state.fix ? "Runs start on their own: stop the car for 0-100, 0-200 and 1/4 mile." : "Waiting for GPS...";
       if (state.savedRuns !== renderedRuns) renderRuns();
       renderTimes();
       renderSplits();
@@ -1004,7 +1006,7 @@ const accelWidget = {
           running = true;
           status.textContent = `Running ${runElapsed(state, run).toFixed(1)} s`;
         } else {
-          status.textContent = RUN_HINTS[id][run.phase];
+          status.textContent = state.timingPaused ? "Timing paused." : RUN_HINTS[id][run.phase];
         }
       });
       if (running && !ticker) ticker = setInterval(renderStatus, 100);

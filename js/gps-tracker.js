@@ -43,10 +43,12 @@ export default class GpsTracker {
   #runs = new Map();
   #savedRuns = 0;
   #lastSplits = null;
+  #timingPaused;
 
   constructor(storage, geolocation = navigator.geolocation) {
     this.#storage = storage;
     this.#geolocation = geolocation;
+    this.#timingPaused = storage.getTimingPaused();
   }
 
   /** Calls listener(state) on every new fix or error; returns a function that unsubscribes. */
@@ -69,13 +71,19 @@ export default class GpsTracker {
       runs: Object.fromEntries(RUN_MODES.map((mode) => [mode.id, { ...(this.#runs.get(mode.id) || { phase: "idle" }) }])),
       // Split times (ms from the start) of the current or latest launch, kept after it ends or stops short of 120.
       splits: this.#lastSplits && { ...this.#lastSplits },
+      timingPaused: this.#timingPaused,
     };
   }
 
-  /** Drops every run in progress (a false start); each one arms again on its own. */
-  cancelRuns() {
+  /**
+   * Turns run timing off or on; the choice is remembered. Pausing drops runs in progress (a false start), and
+   * after resuming each run arms again on its own. Speed, trip and altitude keep updating either way.
+   */
+  setTimingPaused(paused) {
+    this.#timingPaused = paused;
+    this.#storage.saveTimingPaused(paused);
     this.#runs.clear();
-    this.#lastSplits = null;
+    if (this.#lastSplits?.active) this.#lastSplits = null;
     this.#notify();
   }
 
@@ -126,7 +134,7 @@ export default class GpsTracker {
       this.#speedSamples = this.#speedSamples.filter((sample) => fix.time - sample.time <= SPEED_WINDOW_MS);
       if (previous && previous.kmh !== null) {
         this.#updateTrip(previous, fix);
-        RUN_MODES.forEach((mode) => this.#runs.set(mode.id, this.#stepRun(mode, this.#runs.get(mode.id) || { phase: "idle" }, previous, fix)));
+        if (!this.#timingPaused) RUN_MODES.forEach((mode) => this.#runs.set(mode.id, this.#stepRun(mode, this.#runs.get(mode.id) || { phase: "idle" }, previous, fix)));
       }
     }
     if (fix.altitude !== null) this.#updateAltitude(fix);

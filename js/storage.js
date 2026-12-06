@@ -445,6 +445,15 @@ export default class StorageService {
     this.#writeJson("carplayer_accel_runs", runs);
   }
 
+  /** Whether the user switched automatic run timing off in the Performance widget. */
+  getTimingPaused() {
+    return localStorage.getItem("carplayer_timing_paused") === "1";
+  }
+
+  saveTimingPaused(paused) {
+    localStorage.setItem("carplayer_timing_paused", paused ? "1" : "0");
+  }
+
   /**
    * Settings snapshot for QR / relay transfer between devices.
    * History, playback positions, captured thumbnails and acceleration runs stay on the device: they are large
