@@ -320,9 +320,20 @@ const TRAIL_MS = 1500;
 // costs a quarter of the canvas work on the car's CPU.
 const GFORCE_FRAME_MS = 66;
 
+/** Compass course in degrees from one GPS fix to the next. */
+function courseBetween(from, to) {
+  const rad = Math.PI / 180;
+  const dLon = (to.longitude - from.longitude) * rad;
+  const y = Math.sin(dLon) * Math.cos(to.latitude * rad);
+  const x =
+    Math.cos(from.latitude * rad) * Math.sin(to.latitude * rad) -
+    Math.sin(from.latitude * rad) * Math.cos(to.latitude * rad) * Math.cos(dLon);
+  return (Math.atan2(y, x) / rad + 360) % 360;
+}
+
 /**
- * Sports-car style G-meter from the browser's motion sensors (phone in the car; the car screen itself
- * usually has none). The dot shows the force felt in the seat: braking pushes it up, accelerating down,
+ * Sports-car style G-meter from the browser's motion sensors (phone in the car). The car screen has no
+ * motion sensors, so there the widget estimates the forces from GPS instead. The dot shows the force felt in the seat: braking pushes it up, accelerating down,
  * a left turn pushes it right. Calibrate once the phone sits still in its mount: that sample defines
  * "down" and the phone's x axis defines "right", so any mounting angle works.
  */
@@ -361,6 +372,8 @@ const gForceWidget = {
     let lastDraw = 0;
     let lastPeaksRender = 0;
     let onScreen = false;
+    let gpsWatch = null;
+    let fallbackTimer = 0;
 
     // Visible to the driver: page in front, widget scrolled into view, no player covering the dashboard.
     const isVisible = () => document.visibilityState === "visible" && onScreen && !canvas.closest(".hidden");
@@ -395,6 +408,12 @@ const gForceWidget = {
       const a = event.accelerationIncludingGravity;
       if (!a || a.x === null) return;
       gotMotion = true;
+      // A sensor that answers late wins over the GPS estimate.
+      if (gpsWatch !== null) {
+        navigator.geolocation.clearWatch(gpsWatch);
+        gpsWatch = null;
+        calibrate.classList.remove("hidden");
+      }
       const v = [a.x, a.y, a.z];
 
       if (!gravity) {
@@ -421,16 +440,65 @@ const gForceWidget = {
       const linear = v.map((c, i) => c - gravity[i]);
       const lat = (linear[0] * right[0] + linear[1] * right[1] + linear[2] * right[2]) / GRAVITY;
       const lon = (linear[0] * forward[0] + linear[1] * forward[1] + linear[2] * forward[2]) / GRAVITY;
+      pushSample(lat, lon, 0.2, true);
+    };
 
-      smoothed = { lat: smoothed.lat * 0.8 + lat * 0.2, lon: smoothed.lon * 0.8 + lon * 0.2 };
+    // lat: the car's acceleration to the right, lon: forward, both in g. The fading trail is drawn only for
+    // the fast motion sensor: on one GPS fix a second it would keep the canvas redrawing nonstop.
+    const pushSample = (lat, lon, weight, withTrail) => {
+      smoothed = {
+        lat: smoothed.lat * (1 - weight) + lat * weight,
+        lon: smoothed.lon * (1 - weight) + lon * weight,
+      };
       peak = {
         accel: Math.max(peak.accel, smoothed.lon),
         brake: Math.max(peak.brake, -smoothed.lon),
         left: Math.max(peak.left, -smoothed.lat),
         right: Math.max(peak.right, smoothed.lat),
       };
-      trail.push({ lat: smoothed.lat, lon: smoothed.lon, time: performance.now() });
+      if (withTrail) trail.push({ lat: smoothed.lat, lon: smoothed.lon, time: performance.now() });
       requestDraw();
+    };
+
+    // GPS fallback: the speed change gives braking and acceleration, speed times the turn rate gives the side
+    // force. A fix comes about once a second, so the meter is coarser than with a motion sensor.
+    const startGps = () => {
+      if (!navigator.geolocation) {
+        note.textContent = "No motion sensor or GPS in this browser.";
+        return;
+      }
+      if (gpsWatch !== null) return;
+      calibrate.classList.add("hidden");
+      note.textContent = "No motion sensor here. Waiting for GPS...";
+      let previous = null;
+      gpsWatch = navigator.geolocation.watchPosition(
+        (position) => {
+          const { speed, heading, latitude, longitude } = position.coords;
+          if (!Number.isFinite(speed)) return;
+          const fix = { speed, latitude, longitude, time: position.timestamp, course: null };
+          if (previous) {
+            const seconds = (fix.time - previous.time) / 1000;
+            if (seconds < 0.2) return;
+            // The course is meaningless when standing still; from two positions it needs a few metres of travel.
+            if (speed > 1 && Number.isFinite(heading)) fix.course = heading;
+            else if (speed > 3) fix.course = courseBetween(previous, fix);
+            if (seconds <= 5) {
+              const lon = (speed - previous.speed) / seconds / GRAVITY;
+              const turn =
+                fix.course !== null && previous.course !== null ? ((fix.course - previous.course + 540) % 360) - 180 : 0;
+              const lat = (speed * ((turn * Math.PI) / 180)) / seconds / GRAVITY;
+              pushSample(lat, lon, 0.5, false);
+              note.textContent = "Estimated from GPS: this browser has no motion sensor.";
+            }
+          }
+          previous = fix;
+        },
+        (error) => {
+          note.textContent =
+            error.code === error.PERMISSION_DENIED ? "No motion sensor here, and location permission was denied." : "No motion sensor here, and no GPS signal.";
+        },
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 },
+      );
     };
 
     const onOrientation = (event) => {
@@ -534,8 +602,8 @@ const gForceWidget = {
       window.addEventListener("devicemotion", onMotion);
       window.addEventListener("deviceorientation", onOrientation);
       startCalibration();
-      setTimeout(() => {
-        if (!gotMotion) note.textContent = "No motion sensor in this browser. Open CarPlayer on a phone mounted in the car.";
+      fallbackTimer = setTimeout(() => {
+        if (!gotMotion) startGps();
       }, 2500);
     };
 
@@ -560,7 +628,7 @@ const gForceWidget = {
       });
       actions.prepend(enable);
     } else if (typeof DeviceMotionEvent === "undefined") {
-      note.textContent = "No motion sensor in this browser. Open CarPlayer on a phone mounted in the car.";
+      startGps();
     } else {
       start();
     }
@@ -586,6 +654,8 @@ const gForceWidget = {
 
     return () => {
       clearTimeout(frame);
+      clearTimeout(fallbackTimer);
+      if (gpsWatch !== null) navigator.geolocation.clearWatch(gpsWatch);
       resizeObserver.disconnect();
       themeObserver.disconnect();
       intersectionObserver.disconnect();
