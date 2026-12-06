@@ -1,10 +1,11 @@
 import VideoTileRenderer from "./video-tile-renderer.js";
+import { RUN_MODES } from "./gps-tracker.js";
 
 /**
  * Dashboard widget definitions.
  * Each widget: { id, title, group, sizes, defaultSize, defaultEnabled, mount(body, ctx, size) -> cleanup() }
  *   multiple: true lets the dashboard hold several copies, each with its own settings (newSettings(), label(settings)).
- * ctx: { storage, jellyfin (JellyfinService), playJellyfin(itemId, title, serverBaseUrl),
+ * ctx: { storage, gps (GpsTracker), jellyfin (JellyfinService), playJellyfin(itemId, title, serverBaseUrl),
  *        playIptvFavorite(key), playRadioFavorite(stationId), playVideoFavorite(id), settings (this copy's settings), saveSettings(settings) }
  */
 
@@ -666,6 +667,317 @@ const gForceWidget = {
   },
 };
 
+const CHART_HEIGHT = 110;
+
+/**
+ * Line chart on a canvas for the GPS widgets. Like the G-meter it draws only on demand (new data, resize, theme
+ * change) and only while visible. update({ samples: [{ time, value }], now, windowMs, min, max, format, span }).
+ */
+function lineChart(body) {
+  const canvas = el("canvas", "widget-chart");
+  let data = null;
+
+  const draw = () => {
+    if (!data || document.visibilityState !== "visible" || canvas.closest(".hidden")) return;
+    const width = canvas.clientWidth;
+    if (width < 40) return;
+    const ratio = window.devicePixelRatio || 1;
+    if (canvas.width !== Math.round(width * ratio)) {
+      canvas.width = Math.round(width * ratio);
+      canvas.height = Math.round(CHART_HEIGHT * ratio);
+    }
+    const g = canvas.getContext("2d");
+    g.setTransform(ratio, 0, 0, ratio, 0, 0);
+    g.clearRect(0, 0, width, CHART_HEIGHT);
+    const styles = getComputedStyle(body);
+    const muted = styles.getPropertyValue("--color-muted").trim() || "#999";
+    const track = styles.getPropertyValue("--color-track").trim() || "rgba(255,255,255,0.15)";
+    const accent = styles.getPropertyValue("--color-accent").trim() || "#3e6ae1";
+
+    const { samples, now, windowMs, min, max, format, span } = data;
+    const top = 16;
+    const bottom = CHART_HEIGHT - 16;
+    const x = (time) => ((time - (now - windowMs)) / windowMs) * width;
+    const y = (value) => bottom - ((value - min) / (max - min)) * (bottom - top);
+
+    g.strokeStyle = track;
+    g.lineWidth = 1;
+    g.beginPath();
+    [top, bottom].forEach((lineY) => {
+      g.moveTo(0, lineY);
+      g.lineTo(width, lineY);
+    });
+    g.stroke();
+    g.fillStyle = muted;
+    g.font = "11px -apple-system, Arial, sans-serif";
+    g.textAlign = "left";
+    g.fillText(format(max), 0, top - 4);
+    g.fillText(format(min), 0, CHART_HEIGHT - 2);
+    g.textAlign = "right";
+    g.fillText(span, width, CHART_HEIGHT - 2);
+
+    g.strokeStyle = accent;
+    g.lineWidth = 2;
+    g.lineJoin = "round";
+    g.beginPath();
+    samples.forEach((sample, index) => {
+      if (index) g.lineTo(x(sample.time), y(sample.value));
+      else g.moveTo(x(sample.time), y(sample.value));
+    });
+    g.stroke();
+  };
+
+  const resizeObserver = new ResizeObserver(draw);
+  resizeObserver.observe(canvas);
+  const themeObserver = new MutationObserver(draw);
+  themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  document.addEventListener("visibilitychange", draw);
+
+  return {
+    canvas,
+    update(next) {
+      data = next;
+      draw();
+    },
+    dispose() {
+      resizeObserver.disconnect();
+      themeObserver.disconnect();
+      document.removeEventListener("visibilitychange", draw);
+    },
+  };
+}
+
+const RUN_HINTS = {
+  "0-100": { idle: "Stop the car to start.", armed: "Ready: go." },
+  "80-120": { idle: "Slow below 80 km/h to start.", armed: "Ready: accelerate past 80." },
+};
+
+/**
+ * 0-100 and 80-120 km/h times from GPS speed. Runs start and stop on their own (see GpsTracker) and stay in
+ * this browser, so the list compares every run with the best one of its kind.
+ */
+const accelWidget = {
+  id: "accel",
+  title: "Acceleration",
+  group: "interactive",
+  sizes: ["m"],
+  defaultSize: "m",
+  defaultEnabled: true,
+  mount(body, ctx) {
+    const modes = el("div", "widget-accel__modes");
+    const cells = new Map(RUN_MODES.map((mode) => {
+      const cell = el("div", "widget-accel__mode");
+      const time = el("span", "widget-accel__time", "--");
+      const best = el("span", "widget-note", "");
+      const status = el("span", "widget-note", "");
+      cell.append(el("span", "widget-note", `${mode.id} km/h`), time, best, status);
+      modes.append(cell);
+      return [mode.id, { time, best, status }];
+    }));
+    const list = el("ol", "widget-accel__runs");
+    const note = el("p", "widget-note", "Waiting for GPS...");
+    const actions = el("div", "button-row");
+    const clear = el("button", "btn btn--ghost btn--compact", "Clear runs");
+    clear.type = "button";
+    actions.append(clear);
+    body.append(modes, list, note, actions);
+
+    let state = ctx.gps.state;
+    let renderedRuns = -1;
+    let ticker = 0;
+
+    const renderRuns = () => {
+      renderedRuns = state.savedRuns;
+      const runs = ctx.storage.getAccelRuns();
+      const best = Object.fromEntries(RUN_MODES.map((mode) => [
+        mode.id,
+        Math.min(...runs.filter((run) => run.mode === mode.id).map((run) => run.seconds)),
+      ]));
+      cells.forEach((cell, id) => {
+        const last = runs.find((run) => run.mode === id);
+        cell.time.textContent = last ? `${last.seconds.toFixed(2)} s` : "--";
+        cell.best.textContent = Number.isFinite(best[id]) ? `Best ${best[id].toFixed(2)} s` : "No runs yet";
+      });
+      list.replaceChildren(...runs.slice(0, 8).map((run) => {
+        const row = el("li", "widget-accel__run");
+        const behind = run.seconds - best[run.mode];
+        row.append(
+          el("span", "widget-note", new Date(run.at).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })),
+          el("span", "", run.mode),
+          el("span", "", `${run.seconds.toFixed(2)} s`),
+          el("span", "widget-note", behind > 0 ? `+${behind.toFixed(2)}` : "Best"),
+        );
+        return row;
+      }));
+      clear.classList.toggle("hidden", !runs.length);
+    };
+
+    // A running timer counts up ten times a second; the ticker stops as soon as no run is in progress.
+    const renderStatus = () => {
+      let running = false;
+      RUN_MODES.forEach((mode) => {
+        const run = state.runs[mode.id];
+        const status = cells.get(mode.id).status;
+        if (run.phase === "running") {
+          running = true;
+          const elapsed = state.fix.time - run.start + (Date.now() - state.fix.receivedAt);
+          status.textContent = `Running ${Math.max(0, elapsed / 1000).toFixed(1)} s`;
+        } else {
+          status.textContent = RUN_HINTS[mode.id][run.phase];
+        }
+      });
+      if (running && !ticker) ticker = setInterval(renderStatus, 100);
+      if (!running && ticker) {
+        clearInterval(ticker);
+        ticker = 0;
+      }
+    };
+
+    const update = (next) => {
+      state = next;
+      note.textContent = state.error || (state.fix ? "Measured from GPS speed." : "Waiting for GPS...");
+      if (state.savedRuns !== renderedRuns) renderRuns();
+      renderStatus();
+    };
+
+    clear.addEventListener("click", () => {
+      if (!confirm("Delete all saved acceleration runs?")) return;
+      ctx.storage.saveAccelRuns([]);
+      renderRuns();
+    });
+
+    const unsubscribe = ctx.gps.subscribe(update);
+    update(ctx.gps.state);
+    return () => {
+      unsubscribe();
+      clearInterval(ticker);
+    };
+  },
+};
+
+/** Distance, driving time, average and top speed since the page opened or the last reset. */
+const tripWidget = {
+  id: "trip",
+  title: "Trip",
+  group: "interactive",
+  sizes: ["s", "m"],
+  defaultSize: "s",
+  defaultEnabled: true,
+  mount(body, ctx) {
+    const grid = el("div", "widget-trip__grid");
+    const cell = (label) => {
+      const value = el("span", "widget-trip__value", "--");
+      const box = el("div", "widget-trip__cell");
+      box.append(value, el("span", "widget-note", label));
+      grid.append(box);
+      return value;
+    };
+    const distance = cell("Distance");
+    const time = cell("Driving time");
+    const average = cell("Average");
+    const max = cell("Top speed");
+    const note = el("p", "widget-note", "");
+    const actions = el("div", "button-row");
+    const reset = el("button", "btn btn--ghost btn--compact", "Reset trip");
+    reset.type = "button";
+    actions.append(reset);
+    body.append(grid, note, actions);
+
+    const update = (state) => {
+      const { trip } = state;
+      const minutes = Math.floor(trip.movingMs / 60000);
+      distance.textContent = `${(trip.distanceM / 1000).toFixed(1)} km`;
+      time.textContent = `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}`;
+      average.textContent = trip.movingMs ? `${Math.round(trip.distanceM / 1000 / (trip.movingMs / 3600000))} km/h` : "--";
+      max.textContent = `${Math.round(trip.maxKmh)} km/h`;
+      note.textContent = state.error || `Since ${new Date(trip.startedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+    };
+    reset.addEventListener("click", () => ctx.gps.resetTrip());
+
+    const unsubscribe = ctx.gps.subscribe(update);
+    update(ctx.gps.state);
+    return unsubscribe;
+  },
+};
+
+const speedChartWidget = {
+  id: "speed-chart",
+  title: "Speed chart",
+  group: "interactive",
+  sizes: ["m"],
+  defaultSize: "m",
+  defaultEnabled: true,
+  mount(body, ctx) {
+    const value = el("span", "widget-chart__value", "--");
+    const chart = lineChart(body);
+    const note = el("p", "widget-note", "Waiting for GPS...");
+    body.append(value, chart.canvas, note);
+
+    const update = (state) => {
+      const samples = state.speedSamples;
+      value.textContent = Number.isFinite(state.fix?.kmh) ? `${Math.round(state.fix.kmh)} km/h` : "--";
+      note.textContent = state.error || (samples.length ? "Last 60 seconds" : "Waiting for GPS...");
+      if (!samples.length) return;
+      const top = Math.max(60, Math.ceil(Math.max(...samples.map((sample) => sample.value)) / 20) * 20);
+      chart.update({ samples, now: samples.at(-1).time, windowMs: 60 * 1000, min: 0, max: top, format: (v) => `${v} km/h`, span: "60 s" });
+    };
+
+    const unsubscribe = ctx.gps.subscribe(update);
+    update(ctx.gps.state);
+    return () => {
+      unsubscribe();
+      chart.dispose();
+    };
+  },
+};
+
+/** Altitude over the last hour plus the climb and descent of the trip, for mountain roads. */
+const altitudeWidget = {
+  id: "altitude",
+  title: "Altitude",
+  group: "interactive",
+  sizes: ["m"],
+  defaultSize: "m",
+  defaultEnabled: true,
+  mount(body, ctx) {
+    const readout = el("div", "widget-gforce__readout");
+    const value = el("span", "widget-chart__value", "--");
+    const climb = el("span", "widget-note", "");
+    readout.append(value, climb);
+    const chart = lineChart(body);
+    const note = el("p", "widget-note", "Waiting for GPS...");
+    body.append(readout, chart.canvas, note);
+
+    const update = (state) => {
+      const samples = state.altitudeSamples;
+      const altitude = state.fix?.altitude;
+      value.textContent = Number.isFinite(altitude) ? `${Math.round(altitude)} m` : "--";
+      climb.textContent = `Up ${Math.round(state.climb.ascent)} m · Down ${Math.round(state.climb.descent)} m`;
+      if (state.error) note.textContent = state.error;
+      else if (!state.fix) note.textContent = "Waiting for GPS...";
+      else if (!samples.length) note.textContent = "The GPS in this browser reports no altitude.";
+      else note.textContent = "Last hour; climb and descent since the trip started";
+      if (!samples.length) return;
+      const values = samples.map((sample) => sample.value);
+      let min = Math.floor((Math.min(...values) - 5) / 10) * 10;
+      let max = Math.ceil((Math.max(...values) + 5) / 10) * 10;
+      if (max - min < 40) {
+        const middle = Math.round((max + min) / 20) * 10;
+        min = middle - 20;
+        max = middle + 20;
+      }
+      chart.update({ samples, now: state.fix.time, windowMs: 60 * 60 * 1000, min, max, format: (v) => `${v} m`, span: "1 h" });
+    };
+
+    const unsubscribe = ctx.gps.subscribe(update);
+    update(ctx.gps.state);
+    return () => {
+      unsubscribe();
+      chart.dispose();
+    };
+  },
+};
+
 const calculatorWidget = {
   id: "calculator",
   title: "Calculator",
@@ -954,6 +1266,10 @@ export const WIDGETS = Object.freeze([
   weatherWidget,
   speedWidget,
   gForceWidget,
+  accelWidget,
+  tripWidget,
+  speedChartWidget,
+  altitudeWidget,
   calculatorWidget,
   todoWidget,
   jellyfinRowWidget({ id: "jf-continue", title: "Continue watching", load: (jf, userId) => jf.getResumeItems(userId) }),

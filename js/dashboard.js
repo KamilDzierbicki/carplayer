@@ -24,7 +24,7 @@ export default class DashboardController {
   #rowObserver = new ResizeObserver(() => this.#fitRows());
   #editing = false;
 
-  constructor({ app, storage, share, jellyfinService }) {
+  constructor({ app, storage, share, jellyfinService, gps }) {
     this.#app = app;
     this.#storage = storage;
     this.#share = share;
@@ -32,6 +32,7 @@ export default class DashboardController {
     this.#manager = document.getElementById("widgetManager");
     this.#ctx = {
       storage,
+      gps,
       jellyfin: jellyfinService,
       playJellyfin: (itemId, title, serverBaseUrl) => jellyfinService.load(itemId, title, serverBaseUrl),
       playIptvFavorite: () => {},

@@ -14,6 +14,7 @@ import IptvController from "./iptv.js";
 import RadioController from "./radio.js";
 import MirrorController from "./mirror.js";
 import SettingsTransferController from "./settings-transfer.js";
+import GpsTracker from "./gps-tracker.js";
 
 export default class AppContainer {
   #app;
@@ -46,6 +47,7 @@ export default class AppContainer {
       share: this.#shareController,
       player: this.#playerController,
       jellyfinService: this.#jellyfinService,
+      gps: new GpsTracker(this.#storage),
     };
     this.#tabController = new TabController();
     this.#featureControllers = {

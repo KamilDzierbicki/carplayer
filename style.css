@@ -4782,3 +4782,67 @@
     }
   }
 }
+
+/* GPS driving widgets: acceleration times, trip, speed and altitude charts */
+@layer components {
+  .widget-chart {
+    inline-size: 100%;
+    block-size: 110px;
+  }
+
+  .widget-chart__value,
+  .widget-accel__time,
+  .widget-trip__value {
+    font-family: var(--font-display);
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .widget-chart__value,
+  .widget-accel__time {
+    font-size: 1.6rem;
+  }
+
+  .widget-accel__modes,
+  .widget-trip__grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2);
+  }
+
+  .widget-accel__mode,
+  .widget-trip__cell {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-sm);
+    background: var(--color-surface-2);
+  }
+
+  .widget-accel__runs {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .widget-accel__run {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto 3.5rem;
+    gap: var(--space-3);
+    align-items: baseline;
+    font-size: 0.9rem;
+
+    & > :last-child {
+      text-align: end;
+    }
+  }
+
+  .widget-trip__value {
+    font-size: 1.25rem;
+  }
+}

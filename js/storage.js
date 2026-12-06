@@ -436,9 +436,19 @@ export default class StorageService {
     this.#writeJson("carplayer_radio_favorites", stations);
   }
 
+  /** Acceleration runs from the GPS timer, newest first: { mode, seconds, at }. */
+  getAccelRuns() {
+    return this.#readJson("carplayer_accel_runs", []);
+  }
+
+  saveAccelRuns(runs) {
+    this.#writeJson("carplayer_accel_runs", runs);
+  }
+
   /**
    * Settings snapshot for QR / relay transfer between devices.
-   * History, playback positions and captured thumbnails stay on the device: they are large and device specific.
+   * History, playback positions, captured thumbnails and acceleration runs stay on the device: they are large
+   * and device specific, and runs belong to the car that drove them.
    */
   exportSettings() {
     const snapshot = {};
@@ -463,7 +473,7 @@ export default class StorageService {
   #isTransferableKey(key) {
     return typeof key === "string"
       && key.startsWith("carplayer_")
-      && !["carplayer_history", "carplayer_positions", "carplayer_active_tab"].includes(key);
+      && !["carplayer_history", "carplayer_positions", "carplayer_active_tab", "carplayer_accel_runs"].includes(key);
   }
 
   #readJson(key, fallback) {
