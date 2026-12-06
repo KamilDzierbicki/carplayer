@@ -761,8 +761,9 @@ function bestTimes(runs) {
 }
 
 /**
- * Performance meter: a speed dial with every timed run next to it (0-100, 100-200, 0-200, 80-120 and the quarter
- * mile with its trap speed). The latest result is highlighted; runs start on their own (see GpsTracker).
+ * Performance meter: a speed dial with every timed run next to it (0-100, 0-120, 80-120, 100-200, 0-200 and the
+ * quarter mile with its trap speed), then the 0-10 ... 0-120 splits of the latest launch. The latest result is
+ * highlighted; runs start on their own (see GpsTracker), and Stop timing drops a false start.
  */
 const performanceWidget = {
   id: "performance",
@@ -788,9 +789,23 @@ const performanceWidget = {
       list.append(row);
       return [mode.id, { row, best, time, last: "--" }];
     }));
+    const splitsMode = RUN_MODES.find((mode) => mode.splitKmh);
+    const splitsGrid = el("div", "widget-perf__splits");
+    const splitCells = Array.from({ length: splitsMode.to / splitsMode.splitKmh }, (_, index) => {
+      const box = el("div", "widget-perf__split");
+      const time = el("span", "widget-perf__time", "--");
+      const best = el("span", "widget-note", "");
+      box.append(el("span", "widget-note", `0-${(index + 1) * splitsMode.splitKmh}`), time, best);
+      splitsGrid.append(box);
+      return { time, best };
+    });
     const note = el("p", "widget-note", "Waiting for GPS...");
+    const actions = el("div", "button-row");
+    const stop = el("button", "btn btn--ghost btn--compact", "Stop timing");
+    stop.type = "button";
+    actions.append(stop);
     layout.append(dial, list);
-    body.append(layout, note);
+    body.append(layout, splitsGrid, note, actions);
 
     let state = ctx.gps.state;
     let renderedRuns = -1;
@@ -854,6 +869,18 @@ const performanceWidget = {
         row.best.textContent = Number.isFinite(best[id]) ? `best ${best[id].toFixed(2)}` : "";
         row.row.classList.toggle("is-latest", Boolean(last) && last === runs[0]);
       });
+      const splitRuns = runs.filter((run) => run.mode === splitsMode.id && Array.isArray(run.splits));
+      splitCells.forEach((cell, index) => {
+        const bestSplit = Math.min(...splitRuns.map((run) => run.splits[index]).filter(Number.isFinite));
+        cell.best.textContent = Number.isFinite(bestSplit) ? `best ${bestSplit.toFixed(2)}` : "";
+      });
+    };
+
+    const renderSplits = () => {
+      const times = state.splits?.times || [];
+      splitCells.forEach((cell, index) => {
+        cell.time.textContent = Number.isFinite(times[index]) ? (times[index] / 1000).toFixed(2) : "--";
+      });
     };
 
     // A running row counts up ten times a second; the ticker stops as soon as no run is in progress.
@@ -868,12 +895,15 @@ const performanceWidget = {
           row.time.textContent = row.last;
         }
       });
+      stop.disabled = !running;
       if (running && !ticker) ticker = setInterval(renderTimes, 100);
       if (!running && ticker) {
         clearInterval(ticker);
         ticker = 0;
       }
     };
+
+    stop.addEventListener("click", () => ctx.gps.cancelRuns());
 
     const update = (next) => {
       state = next;
@@ -882,6 +912,7 @@ const performanceWidget = {
       note.textContent = state.error || (state.fix ? "Runs start on their own: stop the car for 0-100, 0-200 and 1/4 mile." : "Waiting for GPS...");
       if (state.savedRuns !== renderedRuns) renderRuns();
       renderTimes();
+      renderSplits();
       draw();
     };
 

@@ -4916,4 +4916,25 @@
     text-align: end;
     white-space: nowrap;
   }
+
+  .widget-perf__splits {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr));
+    gap: var(--space-1);
+  }
+
+  .widget-perf__split {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: var(--space-1);
+    border-radius: var(--radius-sm);
+    background: var(--color-surface-2);
+    font-size: 0.85rem;
+    font-variant-numeric: tabular-nums;
+
+    & .widget-perf__time {
+      font-size: 1rem;
+    }
+  }
 }
