@@ -16,6 +16,10 @@ const MAX_SAVED_RUNS = 100;
 export const RUN_MODES = Object.freeze([
   { id: "0-100", from: 0, to: 100, limitMs: 30 * 1000 },
   { id: "80-120", from: 80, to: 120, limitMs: 20 * 1000 },
+  { id: "100-200", from: 100, to: 200, limitMs: 45 * 1000 },
+  { id: "0-200", from: 0, to: 200, limitMs: 60 * 1000 },
+  // A quarter mile from standstill, timed by distance; the speed at the line is saved as the trap speed.
+  { id: "1/4 mile", from: 0, distanceM: 402.336, limitMs: 40 * 1000 },
 ]);
 
 /**
@@ -160,12 +164,22 @@ export default class GpsTracker {
           const perMs = (fix.kmh - next.launch.kmh) / (fix.time - next.launch.time);
           next.start = Math.min(next.launch.time, Math.max(next.start, next.launch.time - next.launch.kmh / perMs));
         }
+        // Rolling from rest up to the launch fix covers about half its speed over that time.
+        if (mode.distanceM) next.distanceM = (next.launch.kmh / 3.6 / 2) * ((next.launch.time - next.start) / 1000);
         next.launch = null;
       }
       if (gap > MAX_RUN_FIX_GAP_MS || fix.kmh < next.maxKmh - RUN_DROP_KMH || fix.time - next.start > mode.limitMs) {
         return { phase: "idle" };
       }
-      if (fix.kmh >= mode.to) {
+      if (mode.distanceM) {
+        const segment = ((previous.kmh + fix.kmh) / 2 / 3.6) * (gap / 1000);
+        if (next.distanceM + segment >= mode.distanceM) {
+          const share = (mode.distanceM - next.distanceM) / segment;
+          this.#saveRun(mode, previous.time + share * gap - next.start, previous.kmh + share * (fix.kmh - previous.kmh));
+          return { phase: "idle" };
+        }
+        next.distanceM += segment;
+      } else if (fix.kmh >= mode.to) {
         const end = GpsTracker.#crossing(previous, fix, mode.to);
         this.#saveRun(mode, end - next.start);
         return { phase: "idle" };
@@ -174,7 +188,9 @@ export default class GpsTracker {
     }
 
     const armed = mode.from === 0 ? fix.kmh <= STAND_KMH : fix.kmh < mode.from;
-    if (run.phase === "armed" && !armed && gap <= MAX_RUN_FIX_GAP_MS && fix.kmh < mode.to) {
+    // A speed already past the finish within one fix is too coarse to time.
+    const pastFinish = mode.to !== undefined && fix.kmh >= mode.to;
+    if (run.phase === "armed" && !armed && gap <= MAX_RUN_FIX_GAP_MS && !pastFinish) {
       const started = { phase: "running", maxKmh: fix.kmh };
       return mode.from === 0
         ? { ...started, start: previous.time, launch: fix }
@@ -188,8 +204,9 @@ export default class GpsTracker {
     return a.time + ((kmh - a.kmh) / (b.kmh - a.kmh)) * (b.time - a.time);
   }
 
-  #saveRun(mode, ms) {
+  #saveRun(mode, ms, trapKmh) {
     const run = { mode: mode.id, seconds: Math.round(ms / 10) / 100, at: Date.now() };
+    if (trapKmh !== undefined) run.trapKmh = Math.round(trapKmh);
     this.#storage.saveAccelRuns([run, ...this.#storage.getAccelRuns()].slice(0, MAX_SAVED_RUNS));
     this.#savedRuns += 1;
   }

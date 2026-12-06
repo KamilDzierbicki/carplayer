@@ -436,7 +436,7 @@ export default class StorageService {
     this.#writeJson("carplayer_radio_favorites", stations);
   }
 
-  /** Acceleration runs from the GPS timer, newest first: { mode, seconds, at }. */
+  /** Acceleration runs from the GPS timer, newest first: { mode, seconds, at, trapKmh (quarter mile only) }. */
   getAccelRuns() {
     return this.#readJson("carplayer_accel_runs", []);
   }

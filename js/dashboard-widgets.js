@@ -747,6 +747,161 @@ function lineChart(body) {
   };
 }
 
+/** Seconds since a run started: GPS time to the last fix, then the device clock since that fix arrived. */
+function runElapsed(state, run) {
+  return Math.max(0, (state.fix.time - run.start + (Date.now() - state.fix.receivedAt)) / 1000);
+}
+
+/** Fastest time per run mode, Infinity where there is none yet. */
+function bestTimes(runs) {
+  return Object.fromEntries(RUN_MODES.map((mode) => [
+    mode.id,
+    Math.min(...runs.filter((run) => run.mode === mode.id).map((run) => run.seconds)),
+  ]));
+}
+
+/**
+ * Performance meter: a speed dial with every timed run next to it (0-100, 100-200, 0-200, 80-120 and the quarter
+ * mile with its trap speed). The latest result is highlighted; runs start on their own (see GpsTracker).
+ */
+const performanceWidget = {
+  id: "performance",
+  title: "Performance",
+  group: "interactive",
+  sizes: ["m"],
+  defaultSize: "m",
+  defaultEnabled: true,
+  mount(body, ctx) {
+    const layout = el("div", "widget-perf");
+    const dial = el("div", "widget-perf__dial");
+    const canvas = el("canvas", "widget-perf__canvas");
+    const readout = el("div", "widget-perf__readout");
+    const speed = el("span", "widget-perf__speed", "--");
+    readout.append(speed, el("span", "widget-note", "km/h"));
+    dial.append(canvas, readout);
+    const list = el("ul", "widget-perf__list");
+    const rows = new Map(RUN_MODES.map((mode) => {
+      const row = el("li", "widget-perf__row");
+      const best = el("span", "widget-note", "");
+      const time = el("span", "widget-perf__time", "--");
+      row.append(el("span", "", mode.distanceM ? mode.id : `${mode.id} km/h`), best, time);
+      list.append(row);
+      return [mode.id, { row, best, time, last: "--" }];
+    }));
+    const note = el("p", "widget-note", "Waiting for GPS...");
+    layout.append(dial, list);
+    body.append(layout, note);
+
+    let state = ctx.gps.state;
+    let renderedRuns = -1;
+    let ticker = 0;
+    let kmh = 0;
+
+    // The dial is redrawn on each GPS fix (about once a second), on resize and on a theme change, while visible.
+    const draw = () => {
+      if (document.visibilityState !== "visible" || canvas.closest(".hidden")) return;
+      const size = dial.clientWidth;
+      if (size < 80) return;
+      const ratio = window.devicePixelRatio || 1;
+      if (canvas.width !== Math.round(size * ratio)) {
+        canvas.width = Math.round(size * ratio);
+        canvas.height = Math.round(size * ratio);
+      }
+      const g = canvas.getContext("2d");
+      g.setTransform(ratio, 0, 0, ratio, 0, 0);
+      g.clearRect(0, 0, size, size);
+      const styles = getComputedStyle(body);
+      const muted = styles.getPropertyValue("--color-muted").trim() || "#999";
+      const track = styles.getPropertyValue("--color-track").trim() || "rgba(255,255,255,0.15)";
+      const accent = styles.getPropertyValue("--color-accent").trim() || "#3e6ae1";
+
+      const center = size / 2;
+      const radius = center - 8;
+      const scale = kmh > 240 ? 300 : 240;
+      const step = scale === 240 ? 40 : 50;
+      const startAngle = Math.PI * 0.75;
+      const sweep = Math.PI * 1.5;
+      const angle = (value) => startAngle + sweep * Math.min(1, value / scale);
+
+      g.lineCap = "round";
+      g.lineWidth = 10;
+      g.strokeStyle = track;
+      g.beginPath();
+      g.arc(center, center, radius, startAngle, startAngle + sweep);
+      g.stroke();
+      if (kmh > 0.5) {
+        g.strokeStyle = accent;
+        g.beginPath();
+        g.arc(center, center, radius, startAngle, angle(kmh));
+        g.stroke();
+      }
+      g.fillStyle = muted;
+      g.font = "11px -apple-system, Arial, sans-serif";
+      g.textAlign = "center";
+      g.textBaseline = "middle";
+      for (let value = 0; value <= scale; value += step) {
+        g.fillText(String(value), center + Math.cos(angle(value)) * (radius - 22), center + Math.sin(angle(value)) * (radius - 22));
+      }
+    };
+
+    const renderRuns = () => {
+      renderedRuns = state.savedRuns;
+      const runs = ctx.storage.getAccelRuns();
+      const best = bestTimes(runs);
+      rows.forEach((row, id) => {
+        const last = runs.find((run) => run.mode === id);
+        row.last = last ? `${last.seconds.toFixed(2)} s${last.trapKmh ? ` @ ${last.trapKmh}` : ""}` : "--";
+        row.best.textContent = Number.isFinite(best[id]) ? `best ${best[id].toFixed(2)}` : "";
+        row.row.classList.toggle("is-latest", Boolean(last) && last === runs[0]);
+      });
+    };
+
+    // A running row counts up ten times a second; the ticker stops as soon as no run is in progress.
+    const renderTimes = () => {
+      let running = false;
+      rows.forEach((row, id) => {
+        const run = state.runs[id];
+        if (run?.phase === "running") {
+          running = true;
+          row.time.textContent = `${runElapsed(state, run).toFixed(1)} s`;
+        } else {
+          row.time.textContent = row.last;
+        }
+      });
+      if (running && !ticker) ticker = setInterval(renderTimes, 100);
+      if (!running && ticker) {
+        clearInterval(ticker);
+        ticker = 0;
+      }
+    };
+
+    const update = (next) => {
+      state = next;
+      kmh = Number.isFinite(state.fix?.kmh) ? state.fix.kmh : 0;
+      speed.textContent = Number.isFinite(state.fix?.kmh) ? kmh.toFixed(1) : "--";
+      note.textContent = state.error || (state.fix ? "Runs start on their own: stop the car for 0-100, 0-200 and 1/4 mile." : "Waiting for GPS...");
+      if (state.savedRuns !== renderedRuns) renderRuns();
+      renderTimes();
+      draw();
+    };
+
+    const resizeObserver = new ResizeObserver(draw);
+    resizeObserver.observe(dial);
+    const themeObserver = new MutationObserver(draw);
+    themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    document.addEventListener("visibilitychange", draw);
+    const unsubscribe = ctx.gps.subscribe(update);
+    update(ctx.gps.state);
+    return () => {
+      unsubscribe();
+      clearInterval(ticker);
+      resizeObserver.disconnect();
+      themeObserver.disconnect();
+      document.removeEventListener("visibilitychange", draw);
+    };
+  },
+};
+
 const RUN_HINTS = {
   "0-100": { idle: "Stop the car to start.", armed: "Ready: go." },
   "80-120": { idle: "Slow below 80 km/h to start.", armed: "Ready: accelerate past 80." },
@@ -765,7 +920,7 @@ const accelWidget = {
   defaultEnabled: true,
   mount(body, ctx) {
     const modes = el("div", "widget-accel__modes");
-    const cells = new Map(RUN_MODES.map((mode) => {
+    const cells = new Map(RUN_MODES.filter((mode) => RUN_HINTS[mode.id]).map((mode) => {
       const cell = el("div", "widget-accel__mode");
       const time = el("span", "widget-accel__time", "--");
       const best = el("span", "widget-note", "");
@@ -789,10 +944,7 @@ const accelWidget = {
     const renderRuns = () => {
       renderedRuns = state.savedRuns;
       const runs = ctx.storage.getAccelRuns();
-      const best = Object.fromEntries(RUN_MODES.map((mode) => [
-        mode.id,
-        Math.min(...runs.filter((run) => run.mode === mode.id).map((run) => run.seconds)),
-      ]));
+      const best = bestTimes(runs);
       cells.forEach((cell, id) => {
         const last = runs.find((run) => run.mode === id);
         cell.time.textContent = last ? `${last.seconds.toFixed(2)} s` : "--";
@@ -804,7 +956,7 @@ const accelWidget = {
         row.append(
           el("span", "widget-note", new Date(run.at).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })),
           el("span", "", run.mode),
-          el("span", "", `${run.seconds.toFixed(2)} s`),
+          el("span", "", `${run.seconds.toFixed(2)} s${run.trapKmh ? ` @ ${run.trapKmh}` : ""}`),
           el("span", "widget-note", behind > 0 ? `+${behind.toFixed(2)}` : "Best"),
         );
         return row;
@@ -815,15 +967,13 @@ const accelWidget = {
     // A running timer counts up ten times a second; the ticker stops as soon as no run is in progress.
     const renderStatus = () => {
       let running = false;
-      RUN_MODES.forEach((mode) => {
-        const run = state.runs[mode.id];
-        const status = cells.get(mode.id).status;
+      cells.forEach(({ status }, id) => {
+        const run = state.runs[id];
         if (run.phase === "running") {
           running = true;
-          const elapsed = state.fix.time - run.start + (Date.now() - state.fix.receivedAt);
-          status.textContent = `Running ${Math.max(0, elapsed / 1000).toFixed(1)} s`;
+          status.textContent = `Running ${runElapsed(state, run).toFixed(1)} s`;
         } else {
-          status.textContent = RUN_HINTS[mode.id][run.phase];
+          status.textContent = RUN_HINTS[id][run.phase];
         }
       });
       if (running && !ticker) ticker = setInterval(renderStatus, 100);
@@ -1266,6 +1416,7 @@ export const WIDGETS = Object.freeze([
   weatherWidget,
   speedWidget,
   gForceWidget,
+  performanceWidget,
   accelWidget,
   tripWidget,
   speedChartWidget,
