@@ -83,8 +83,10 @@ type Session struct {
 	WriteToken  string
 	ExpiresAtMs int64
 	Queue       []Message
-	// Signalled on every send, so an open stream pushes the message at once instead of waiting for a poll.
-	notify chan struct{}
+	// Wake-up channel of the newest open stream, signalled on every send so it pushes the message at once.
+	// Only the newest stream reads the queue: an older one may sit on a connection the client already left
+	// (a proxy reports the close late) and would swallow the message. Nil while no stream is open.
+	wake chan struct{}
 }
 
 // streamCounter caps open streams per client IP and in total; each one holds a connection and a goroutine.
@@ -315,7 +317,6 @@ func handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		WriteToken:  writeToken,
 		ExpiresAtMs: expiresAtMs,
 		Queue:       make([]Message, 0),
-		notify:      make(chan struct{}, 1),
 	}
 	sessions.Store(sessionID, sess)
 
@@ -402,11 +403,13 @@ func handleSendSession(w http.ResponseWriter, r *http.Request) {
 	for len(sess.Queue) > maxQueueMessages {
 		sess.Queue = sess.Queue[1:]
 	}
-	sess.Unlock()
-	select {
-	case sess.notify <- struct{}{}:
-	default: // a wake-up is already pending
+	if sess.wake != nil {
+		select {
+		case sess.wake <- struct{}{}:
+		default: // a wake-up is already pending
+		}
 	}
+	sess.Unlock()
 
 	// Important: sync.Map stores pointers here. We don't strictly need to re-store it, 
 	// but keeping the logic clean.
@@ -424,6 +427,20 @@ func handleSendSession(w http.ResponseWriter, r *http.Request) {
 func takeMessages(sess *Session, limit int) []Message {
 	sess.Lock()
 	defer sess.Unlock()
+	return takeMessagesLocked(sess, limit)
+}
+
+// takeStreamMessages is takeMessages for a stream; ok is false once a newer stream took over the session.
+func takeStreamMessages(sess *Session, wake chan struct{}, limit int) (messages []Message, ok bool) {
+	sess.Lock()
+	defer sess.Unlock()
+	if sess.wake != wake {
+		return nil, false
+	}
+	return takeMessagesLocked(sess, limit), true
+}
+
+func takeMessagesLocked(sess *Session, limit int) []Message {
 	take := limit
 	if take > len(sess.Queue) {
 		take = len(sess.Queue)
@@ -482,13 +499,33 @@ func handleStreamSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// This stream takes the session over; closing the previous stream's channel ends that stream at once.
+	wake := make(chan struct{}, 1)
+	sess.Lock()
+	if sess.wake != nil {
+		close(sess.wake)
+	}
+	sess.wake = wake
+	sess.Unlock()
+	defer func() {
+		sess.Lock()
+		if sess.wake == wake {
+			sess.wake = nil
+		}
+		sess.Unlock()
+	}()
+
 	heartbeat := time.NewTicker(streamHeartbeat)
 	defer heartbeat.Stop()
 	expiry := time.NewTimer(time.Until(time.UnixMilli(sess.ExpiresAtMs)))
 	defer expiry.Stop()
 
 	for {
-		if messages := takeMessages(sess, 20); len(messages) > 0 {
+		messages, ok := takeStreamMessages(sess, wake, 20)
+		if !ok {
+			return
+		}
+		if len(messages) > 0 {
 			data, _ := json.Marshal(map[string]interface{}{"messages": messages})
 			if !write("data: " + string(data) + "\n\n") {
 				return
@@ -498,7 +535,7 @@ func handleStreamSession(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
 			return
-		case <-sess.notify:
+		case <-wake:
 		case <-heartbeat.C:
 			if !write(": ping\n\n") {
 				return
