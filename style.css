@@ -4938,3 +4938,118 @@
     }
   }
 }
+
+/* Weather forecast widget: now, the next hours and a week of ranges */
+@layer components {
+  .widget-forecast__top {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-3);
+  }
+
+  .widget-forecast__now,
+  .widget-forecast__summary {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+  }
+
+  .widget-forecast__summary {
+    align-items: flex-end;
+    text-align: end;
+  }
+
+  .widget-forecast__place {
+    font-size: 1.15rem;
+    font-weight: 500;
+  }
+
+  .widget-forecast__temp {
+    font-family: var(--font-display);
+    font-size: 2.5rem;
+    font-weight: 500;
+    line-height: 1.1;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Weather symbols are emoji: monochrome, so the only colour stays the action blue */
+  .widget-forecast__icon,
+  .widget-forecast__hour-icon,
+  .widget-forecast__day-icon {
+    filter: grayscale(1);
+  }
+
+  /* White emoji clouds vanish on the light surface */
+  html[data-theme="light"] :is(.widget-forecast__icon, .widget-forecast__hour-icon, .widget-forecast__day-icon) {
+    filter: grayscale(1) brightness(0.6);
+  }
+
+  .widget-forecast__icon {
+    font-size: 2rem;
+    line-height: 1;
+  }
+
+  .widget-forecast__hours {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: var(--space-1);
+    padding-block: var(--space-2);
+  }
+
+  .widget-forecast__hour {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.2rem;
+  }
+
+  .widget-forecast__hour-icon {
+    font-size: 1.3rem;
+  }
+
+  .widget-forecast__hour-temp {
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .widget-forecast__days {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .widget-forecast__day {
+    display: grid;
+    grid-template-columns: 3.5rem 1.8rem 2.5rem minmax(0, 1fr) 2.5rem;
+    gap: var(--space-2);
+    align-items: center;
+    font-variant-numeric: tabular-nums;
+    text-transform: capitalize;
+  }
+
+  .widget-forecast__low {
+    text-align: end;
+  }
+
+  .widget-forecast__high {
+    font-weight: 500;
+    text-align: end;
+  }
+
+  .widget-forecast__range {
+    position: relative;
+    block-size: 0.35rem;
+    border-radius: var(--radius-round);
+    background: var(--color-surface-3);
+  }
+
+  .widget-forecast__range-fill {
+    position: absolute;
+    inset-block: 0;
+    border-radius: var(--radius-round);
+    background: var(--color-muted);
+  }
+}

@@ -11,7 +11,7 @@ import { RUN_MODES } from "./gps-tracker.js";
 
 // MET Norway (open data, NLOD / CC BY 4.0, commercial use allowed, credit "Data from MET Norway").
 // Low-volume sites may call it straight from the browser; responses must be reused until their Expires time.
-const WEATHER_API = "https://api.met.no/weatherapi/locationforecast/2.0/compact";
+const WEATHER_API = "https://api.met.no/weatherapi/locationforecast/2.0/complete";
 // Photon by komoot (OpenStreetMap data): fair use, one request per city search.
 const GEOCODING_API = "https://photon.komoot.io/api/";
 const WEATHER_REFRESH_MS = 30 * 60 * 1000;
@@ -57,8 +57,18 @@ async function fetchForecast(latitude, longitude) {
   const first = timeseries[0].data;
   const forecast = {
     temperature: first.instant.details.air_temperature,
+    feelsLike: first.instant.details.apparent_air_temperature ?? first.instant.details.air_temperature,
+    // MET gives the clear-sky UV index: the value under a cloudless sky, so an upper bound on a cloudy day.
+    uv: first.instant.details.ultraviolet_index_clear_sky,
     windKmh: (first.instant.details.wind_speed || 0) * 3.6,
     symbol: first.next_1_hours?.summary?.symbol_code || first.next_6_hours?.summary?.symbol_code || "",
+    // The first 2-3 days come hour by hour; later entries are 6-hourly and have no next_1_hours.
+    // An entry covers the hour after its time; the first one can already be over.
+    hours: timeseries.filter((entry) => entry.data.next_1_hours && Date.parse(entry.time) + 3600000 > Date.now()).slice(0, 12).map((entry) => ({
+      time: new Date(entry.time),
+      temperature: entry.data.instant.details.air_temperature,
+      symbol: entry.data.next_1_hours.summary.symbol_code,
+    })),
     days: [],
   };
 
@@ -143,142 +153,223 @@ function locateByGps() {
 }
 
 /**
- * Weather for one place. Several weather widgets can be added, one per city.
+ * A weather widget type: city or GPS location form, loading, refresh and the data credit, around `draw`, which
+ * fills the body with one place's forecast. Several widgets of a type can be added, one per city.
  * settings.location: undefined or { mode: "gps" } -> current location; { mode: "city", name, latitude, longitude };
  * { mode: "ask" } -> a newly added widget that still needs a city.
  */
-const weatherWidget = {
+function weatherWidgetType({ id, title, sizes, defaultSize, defaultEnabled, draw }) {
+  return {
+    id,
+    title,
+    group: "interactive",
+    multiple: true,
+    sizes,
+    defaultSize,
+    defaultEnabled,
+    newSettings: () => ({ location: { mode: "ask" } }),
+    label: (settings) => {
+      const location = settings?.location;
+      if (location?.mode === "city") return location.name;
+      if (location?.mode === "ask") return "new city";
+      return "Current location";
+    },
+    mount(body, ctx, size) {
+      let timer = null;
+      let cancelled = false;
+      const location = ctx.settings?.location || { mode: "gps" };
+
+      // userOpened: the user tapped "Change". Only then the input takes focus (no surprise keyboard on the car screen)
+      // and Cancel is offered, since there is a working view to go back to.
+      const showLocationForm = (message, { userOpened = false } = {}) => {
+        body.replaceChildren();
+        const note = el("p", "widget-note", message);
+        const form = el("form", "widget-inline-form");
+        const input = el("input", "widget-input");
+        input.placeholder = "City, e.g. Kraków";
+        input.name = "city";
+        const button = el("button", "btn btn--primary btn--compact", "Set");
+        button.type = "submit";
+        form.append(input, button);
+        form.addEventListener("submit", async (event) => {
+          event.preventDefault();
+          const city = input.value.trim();
+          if (!city) return;
+          try {
+            ctx.saveSettings({ location: await findCity(city) });
+          } catch (error) {
+            // fetch() rejects with a TypeError when there is no connection; that is not a problem with the name.
+            note.textContent = error instanceof TypeError
+              ? "No internet connection. Try again when you are online."
+              : `${error.message}. Try another name.`;
+          }
+        });
+
+        const actions = el("div", "button-row");
+        if (navigator.geolocation) {
+          const gps = el("button", "btn btn--dark btn--compact", "Use current location");
+          gps.type = "button";
+          gps.addEventListener("click", () => ctx.saveSettings({ location: { mode: "gps" } }));
+          actions.appendChild(gps);
+        }
+        if (userOpened) {
+          const cancel = el("button", "btn btn--ghost btn--compact", "Cancel");
+          cancel.type = "button";
+          cancel.addEventListener("click", () => void load());
+          actions.appendChild(cancel);
+        }
+        body.append(note, form, actions);
+        if (userOpened) input.focus();
+      };
+
+      const render = (place, forecast) => {
+        body.replaceChildren();
+        draw(body, place, forecast, size);
+
+        const footer = el("div", "widget-weather__footer");
+        const change = el("button", "link-accent widget-link", "Change location");
+        change.type = "button";
+        change.addEventListener("click", () => showLocationForm("Show weather for a city, or for your current location.", { userOpened: true }));
+        // Credit required by the data licences (MET Norway: CC BY 4.0; places: OpenStreetMap via Photon).
+        const credit = el("a", "widget-credit", "Data from MET Norway");
+        credit.href = "https://api.met.no/";
+        credit.target = "_blank";
+        credit.rel = "noopener noreferrer";
+        footer.append(change, credit);
+        body.appendChild(footer);
+      };
+
+      const load = async () => {
+        if (location.mode === "ask") {
+          showLocationForm("Which city should this widget show?");
+          return;
+        }
+        body.replaceChildren(el("p", "widget-note", "Loading weather..."));
+        const place = location.mode === "city" ? location : await locateByGps();
+        if (cancelled) return;
+        if (!place) {
+          showLocationForm("Current location is not available. Enter a city instead.");
+          return;
+        }
+
+        try {
+          const forecast = await fetchForecast(place.latitude, place.longitude);
+          if (!cancelled) render(place, forecast);
+        } catch (error) {
+          if (!cancelled) body.replaceChildren(el("p", "text-error-state", `Weather unavailable (${error.message}).`));
+        }
+      };
+
+      void load();
+      timer = setInterval(() => void load(), WEATHER_REFRESH_MS);
+      return () => {
+        cancelled = true;
+        clearInterval(timer);
+      };
+    },
+  };
+}
+
+/** The compact weather: temperature, conditions, wind and a row of days. */
+const weatherWidget = weatherWidgetType({
   id: "weather",
   title: "Weather",
-  group: "interactive",
-  multiple: true,
   sizes: ["l", "m", "s"],
   defaultSize: "m",
   defaultEnabled: true,
-  newSettings: () => ({ location: { mode: "ask" } }),
-  label: (settings) => {
-    const location = settings?.location;
-    if (location?.mode === "city") return location.name;
-    if (location?.mode === "ask") return "new city";
-    return "Current location";
-  },
-  mount(body, ctx, size) {
-    let timer = null;
-    let cancelled = false;
-    const location = ctx.settings?.location || { mode: "gps" };
+  draw(body, place, forecast, size) {
+    const now = describeWeather(forecast.symbol);
+    const head = el("div", "widget-weather__head");
+    head.append(
+      el("span", "widget-weather__temp", `${Math.round(forecast.temperature)}°C`),
+      el("span", "widget-weather__icon", now.icon),
+    );
+    const placeName = el("div", "widget-weather__place", place.name);
+    const meta = el("div", "widget-note", [now.label, `wind ${Math.round(forecast.windKmh)} km/h`].filter(Boolean).join(" • "));
+    body.append(placeName, head, meta);
 
-    // userOpened: the user tapped "Change". Only then the input takes focus (no surprise keyboard on the car screen)
-    // and Cancel is offered, since there is a working view to go back to.
-    const showLocationForm = (message, { userOpened = false } = {}) => {
-      body.replaceChildren();
-      const note = el("p", "widget-note", message);
-      const form = el("form", "widget-inline-form");
-      const input = el("input", "widget-input");
-      input.placeholder = "City, e.g. Kraków";
-      input.name = "city";
-      const button = el("button", "btn btn--primary btn--compact", "Set");
-      button.type = "submit";
-      form.append(input, button);
-      form.addEventListener("submit", async (event) => {
-        event.preventDefault();
-        const city = input.value.trim();
-        if (!city) return;
-        try {
-          ctx.saveSettings({ location: await findCity(city) });
-        } catch (error) {
-          // fetch() rejects with a TypeError when there is no connection; that is not a problem with the name.
-          note.textContent = error instanceof TypeError
-            ? "No internet connection. Try again when you are online."
-            : `${error.message}. Try another name.`;
-        }
+    if (size !== "s") {
+      const days = el("div", "widget-weather__days");
+      forecast.days.slice(0, size === "l" ? 7 : 4).forEach((day) => {
+        const cell = el("div", "widget-weather__day");
+        cell.append(
+          el("span", "", day.date.toLocaleDateString([], { weekday: "short" })),
+          el("span", "widget-weather__day-icon", describeWeather(day.symbol).icon),
+          el("span", "", `${Math.round(day.max)}° / ${Math.round(day.min)}°`),
+        );
+        days.appendChild(cell);
       });
-
-      const actions = el("div", "button-row");
-      if (navigator.geolocation) {
-        const gps = el("button", "btn btn--dark btn--compact", "Use current location");
-        gps.type = "button";
-        gps.addEventListener("click", () => ctx.saveSettings({ location: { mode: "gps" } }));
-        actions.appendChild(gps);
-      }
-      if (userOpened) {
-        const cancel = el("button", "btn btn--ghost btn--compact", "Cancel");
-        cancel.type = "button";
-        cancel.addEventListener("click", () => void load());
-        actions.appendChild(cancel);
-      }
-      body.append(note, form, actions);
-      if (userOpened) input.focus();
-    };
-
-    const render = (place, forecast) => {
-      const now = describeWeather(forecast.symbol);
-      body.replaceChildren();
-
-      const head = el("div", "widget-weather__head");
-      head.append(
-        el("span", "widget-weather__temp", `${Math.round(forecast.temperature)}°C`),
-        el("span", "widget-weather__icon", now.icon),
-      );
-      const placeName = el("div", "widget-weather__place", place.name);
-      const meta = el("div", "widget-note", [now.label, `wind ${Math.round(forecast.windKmh)} km/h`].filter(Boolean).join(" • "));
-      body.append(placeName, head, meta);
-
-      if (size !== "s") {
-        const days = el("div", "widget-weather__days");
-        forecast.days.slice(0, size === "l" ? 7 : 4).forEach((day) => {
-          const cell = el("div", "widget-weather__day");
-          cell.append(
-            el("span", "", day.date.toLocaleDateString([], { weekday: "short" })),
-            el("span", "widget-weather__day-icon", describeWeather(day.symbol).icon),
-            el("span", "", `${Math.round(day.max)}° / ${Math.round(day.min)}°`),
-          );
-          days.appendChild(cell);
-        });
-        body.appendChild(days);
-      }
-
-      const footer = el("div", "widget-weather__footer");
-      const change = el("button", "link-accent widget-link", "Change location");
-      change.type = "button";
-      change.addEventListener("click", () => showLocationForm("Show weather for a city, or for your current location.", { userOpened: true }));
-      // Credit required by the data licences (MET Norway: CC BY 4.0; places: OpenStreetMap via Photon).
-      const credit = el("a", "widget-credit", "Data from MET Norway");
-      credit.href = "https://api.met.no/";
-      credit.target = "_blank";
-      credit.rel = "noopener noreferrer";
-      footer.append(change, credit);
-      body.appendChild(footer);
-    };
-
-    const load = async () => {
-      if (location.mode === "ask") {
-        showLocationForm("Which city should this widget show?");
-        return;
-      }
-      body.replaceChildren(el("p", "widget-note", "Loading weather..."));
-      const place = location.mode === "city" ? location : await locateByGps();
-      if (cancelled) return;
-      if (!place) {
-        showLocationForm("Current location is not available. Enter a city instead.");
-        return;
-      }
-
-      try {
-        const forecast = await fetchForecast(place.latitude, place.longitude);
-        if (!cancelled) render(place, forecast);
-      } catch (error) {
-        if (!cancelled) body.replaceChildren(el("p", "text-error-state", `Weather unavailable (${error.message}).`));
-      }
-    };
-
-    void load();
-    timer = setInterval(() => void load(), WEATHER_REFRESH_MS);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
+      body.appendChild(days);
+    }
   },
-};
+});
+
+/**
+ * The full forecast: place, big temperature and today's range, the next hours, then one row per day with a bar
+ * that places the day's low and high on the scale of the whole week.
+ */
+const weatherForecastWidget = weatherWidgetType({
+  id: "weather-forecast",
+  title: "Weather forecast",
+  sizes: ["m", "l"],
+  defaultSize: "m",
+  defaultEnabled: true,
+  draw(body, place, forecast, size) {
+    const now = describeWeather(forecast.symbol);
+    const isToday = (day) => day.date.toDateString() === new Date().toDateString();
+    // Late in the evening today has no 6-hour forecast left and the list starts with tomorrow.
+    const today = forecast.days.find(isToday);
+
+    const top = el("div", "widget-forecast__top");
+    const left = el("div", "widget-forecast__now");
+    left.append(
+      el("span", "widget-forecast__place", place.name),
+      el("span", "widget-forecast__temp", `${Math.round(forecast.temperature)}°`),
+      el("span", "widget-note", `Feels like ${Math.round(forecast.feelsLike)}°`),
+    );
+    const right = el("div", "widget-forecast__summary");
+    right.append(el("span", "widget-forecast__icon", now.icon), el("span", "", now.label));
+    if (today) right.append(el("span", "widget-note", `↓${Math.round(today.min)}° ↑${Math.round(today.max)}°`));
+    if (Number.isFinite(forecast.uv)) right.append(el("span", "widget-note", `UV ${forecast.uv.toFixed(1)}`));
+    right.append(el("span", "widget-note", `Wind ${Math.round(forecast.windKmh)} km/h`));
+    top.append(left, right);
+
+    const hours = el("div", "widget-forecast__hours");
+    forecast.hours.slice(0, 6).forEach((hour, index) => {
+      const cell = el("div", "widget-forecast__hour");
+      cell.append(
+        el("span", "widget-note", index ? hour.time.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "Now"),
+        el("span", "widget-forecast__hour-icon", describeWeather(hour.symbol).icon),
+        el("span", "widget-forecast__hour-temp", `${Math.round(hour.temperature)}°`),
+      );
+      hours.appendChild(cell);
+    });
+
+    const days = forecast.days.slice(0, size === "l" ? 7 : 5);
+    const low = Math.min(...days.map((day) => day.min));
+    const span = Math.max(1, Math.max(...days.map((day) => day.max)) - low);
+    const list = el("ul", "widget-forecast__days");
+    days.forEach((day) => {
+      const row = el("li", "widget-forecast__day");
+      const track = el("span", "widget-forecast__range");
+      const fill = el("span", "widget-forecast__range-fill");
+      // Inline styles only for computed positions, as in the other bar widgets.
+      fill.style.insetInlineStart = `${((day.min - low) / span) * 100}%`;
+      fill.style.inlineSize = `${Math.max(4, ((day.max - day.min) / span) * 100)}%`;
+      track.appendChild(fill);
+      row.append(
+        el("span", "", isToday(day) ? "Today" : day.date.toLocaleDateString([], { weekday: "short" })),
+        el("span", "widget-forecast__day-icon", describeWeather(day.symbol).icon),
+        el("span", "widget-note widget-forecast__low", `${Math.round(day.min)}°`),
+        track,
+        el("span", "widget-forecast__high", `${Math.round(day.max)}°`),
+      );
+      list.appendChild(row);
+    });
+
+    body.append(top, hours, list);
+  },
+});
 
 const speedWidget = {
   id: "speed",
@@ -1447,6 +1538,7 @@ const favoritesWidget = {
 export const WIDGETS = Object.freeze([
   clockWidget,
   weatherWidget,
+  weatherForecastWidget,
   speedWidget,
   gForceWidget,
   performanceWidget,
