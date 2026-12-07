@@ -445,9 +445,12 @@ export default class StorageService {
     this.#writeJson("carplayer_accel_runs", runs);
   }
 
-  /** Whether the user switched automatic run timing off in the Performance widget. */
+  /**
+   * Whether automatic run timing is off in the Performance widget. It starts paused, so ordinary driving is not
+   * timed until the user turns it on with Resume timing.
+   */
   getTimingPaused() {
-    return localStorage.getItem("carplayer_timing_paused") === "1";
+    return localStorage.getItem("carplayer_timing_paused") !== "0";
   }
 
   saveTimingPaused(paused) {
