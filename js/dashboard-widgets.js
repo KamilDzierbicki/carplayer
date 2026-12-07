@@ -179,9 +179,19 @@ function weatherWidgetType({ id, title, sizes, defaultSize, defaultEnabled, draw
       let cancelled = false;
       const location = ctx.settings?.location || { mode: "gps" };
 
+      // Swapping the forecast for the short location form or a loading note would shrink the card, and the
+      // dashboard grid would reflow under the user's finger. The card keeps its height until the forecast is back.
+      const holdHeight = () => {
+        if (body.childElementCount) body.style.minBlockSize = `${body.offsetHeight}px`;
+      };
+      const releaseHeight = () => {
+        body.style.minBlockSize = "";
+      };
+
       // userOpened: the user tapped "Change". Only then the input takes focus (no surprise keyboard on the car screen)
       // and Cancel is offered, since there is a working view to go back to.
       const showLocationForm = (message, { userOpened = false } = {}) => {
+        if (userOpened) holdHeight();
         body.replaceChildren();
         const note = el("p", "widget-note", message);
         const form = el("form", "widget-inline-form");
@@ -219,11 +229,16 @@ function weatherWidgetType({ id, title, sizes, defaultSize, defaultEnabled, draw
           actions.appendChild(cancel);
         }
         body.append(note, form, actions);
-        if (userOpened) input.focus();
+        if (userOpened) {
+          // "Change location" sits at the bottom of a tall card; the form appears at its top.
+          form.scrollIntoView({ block: "nearest" });
+          input.focus({ preventScroll: true });
+        }
       };
 
       const render = (place, forecast) => {
         body.replaceChildren();
+        releaseHeight();
         draw(body, place, forecast, size);
 
         const footer = el("div", "widget-weather__footer");
@@ -239,14 +254,19 @@ function weatherWidgetType({ id, title, sizes, defaultSize, defaultEnabled, draw
         body.appendChild(footer);
       };
 
-      const load = async () => {
+      // quiet: the periodic refresh keeps the current forecast on screen until the new one arrives, and keeps it
+      // when the refresh fails (no signal on the road).
+      const load = async ({ quiet = false } = {}) => {
         if (location.mode === "ask") {
           showLocationForm("Which city should this widget show?");
           return;
         }
-        body.replaceChildren(el("p", "widget-note", "Loading weather..."));
+        if (!quiet) {
+          holdHeight();
+          body.replaceChildren(el("p", "widget-note", "Loading weather..."));
+        }
         const place = location.mode === "city" ? location : await locateByGps();
-        if (cancelled) return;
+        if (cancelled || (quiet && !place)) return;
         if (!place) {
           showLocationForm("Current location is not available. Enter a city instead.");
           return;
@@ -256,12 +276,12 @@ function weatherWidgetType({ id, title, sizes, defaultSize, defaultEnabled, draw
           const forecast = await fetchForecast(place.latitude, place.longitude);
           if (!cancelled) render(place, forecast);
         } catch (error) {
-          if (!cancelled) body.replaceChildren(el("p", "text-error-state", `Weather unavailable (${error.message}).`));
+          if (!cancelled && !quiet) body.replaceChildren(el("p", "text-error-state", `Weather unavailable (${error.message}).`));
         }
       };
 
       void load();
-      timer = setInterval(() => void load(), WEATHER_REFRESH_MS);
+      timer = setInterval(() => void load({ quiet: true }), WEATHER_REFRESH_MS);
       return () => {
         cancelled = true;
         clearInterval(timer);
@@ -1001,7 +1021,7 @@ const performanceWidget = {
       speed.textContent = Number.isFinite(state.fix?.kmh) ? kmh.toFixed(1) : "--";
       toggle.textContent = state.timingPaused ? "Resume timing" : "Pause timing";
       if (state.error) note.textContent = state.error;
-      else if (state.timingPaused) note.textContent = "Timing is paused: nothing is measured or saved.";
+      else if (state.timingPaused) note.textContent = "Timing is paused. Tap Resume timing to time your runs.";
       else note.textContent = state.fix ? "Runs start on their own: stop the car for 0-100, 0-200 and 1/4 mile." : "Waiting for GPS...";
       if (state.savedRuns !== renderedRuns) renderRuns();
       renderTimes();
