@@ -3,6 +3,8 @@
 A simple web video player that lets passengers, especially kids, watch videos while driving by bypassing standard in-car
 entertainment restrictions.
 
+<img src="docs/screenshots/in-car.png" alt="CarPlayer dashboard on the car screen" width="800">
+
 > Disclaimer: Use responsibly. This project is intended for passengers only. The driver must stay focused on the road at
 > all times.
 
@@ -63,9 +65,33 @@ Start from project root: `docker compose up -d --build`
 
 ## Screenshots
 
-<img src="demo2.png" alt="CarPlayer screen" width="800">
-<img src="demo3.png" alt="CarPlayer screen" width="800">
-<img src="demo.png" alt="CarPlayer screen" width="800">
+All screenshots are taken at 773x601, the size of the Tesla browser with its enlarged UI.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/dashboard.png" alt="Dashboard with GPS speed, weather and favorites, in dark and light theme"></td>
+    <td width="50%"><img src="docs/screenshots/player.png" alt="Video player with captions, speed and favorite controls"></td>
+  </tr>
+  <tr>
+    <td>Dashboard with widgets, in dark and light theme</td>
+    <td>Video player</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/iptv.png" alt="IPTV channel list with a program guide timeline"></td>
+    <td><img src="docs/screenshots/radio.png" alt="Radio stations with one playing"></td>
+  </tr>
+  <tr>
+    <td>IPTV with the program guide</td>
+    <td>Radio</td>
+  </tr>
+</table>
+
+<img src="docs/screenshots/phone-to-car.png" alt="QR code on the car screen and the Send to Car form on a phone" width="800">
+
+Scan the QR code in the car, paste a link on your phone and tap "Send to Car".
+
+The videos are the Blender open movies Big Buck Bunny and Tears of Steel (CC BY). The IPTV channels and the program
+guide are made up for the screenshot.
 
 ## Development
 
