@@ -480,6 +480,7 @@ const gForceWidget = {
     let orientation = null;
     let baseOrientation = null;
     let gotMotion = false;
+    let firstMotion = null;
     let frame = 0;
     let lastDraw = 0;
     let lastPeaksRender = 0;
@@ -519,14 +520,25 @@ const gForceWidget = {
     const onMotion = (event) => {
       const a = event.accelerationIncludingGravity;
       if (!a || a.x === null) return;
-      gotMotion = true;
+      const v = [a.x, a.y, a.z];
+      if (!gotMotion) {
+        // The Tesla browser fires devicemotion events without real data (zeros or a frozen reading), which used to
+        // block the GPS estimate. Only a vector of about 1 g that changes counts as a sensor.
+        const magnitude = Math.hypot(...v);
+        if (magnitude < 4 || magnitude > 20) return;
+        if (!firstMotion) {
+          firstMotion = v;
+          return;
+        }
+        if (v.every((c, i) => c === firstMotion[i])) return;
+        gotMotion = true;
+      }
       // A sensor that answers late wins over the GPS estimate.
       if (gpsWatch !== null) {
         navigator.geolocation.clearWatch(gpsWatch);
         gpsWatch = null;
         calibrate.classList.remove("hidden");
       }
-      const v = [a.x, a.y, a.z];
 
       if (!gravity) {
         calibrationSamples.push(v);
