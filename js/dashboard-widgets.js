@@ -538,6 +538,7 @@ const gForceWidget = {
         navigator.geolocation.clearWatch(gpsWatch);
         gpsWatch = null;
         calibrate.classList.remove("hidden");
+        note.classList.remove("hidden");
       }
 
       if (!gravity) {
@@ -592,11 +593,14 @@ const gForceWidget = {
         return;
       }
       if (gpsWatch !== null) return;
+      // The GPS meter speaks for itself: no text under it unless something fails.
       calibrate.classList.add("hidden");
-      note.textContent = "No motion sensor here. Waiting for GPS...";
+      note.classList.add("hidden");
       let previous = null;
       gpsWatch = navigator.geolocation.watchPosition(
         (position) => {
+          // A fix after a lost signal (tunnel) clears the error again.
+          note.classList.add("hidden");
           const { speed, heading, latitude, longitude } = position.coords;
           if (!Number.isFinite(speed)) return;
           const fix = { speed, latitude, longitude, time: position.timestamp, course: null };
@@ -612,12 +616,12 @@ const gForceWidget = {
                 fix.course !== null && previous.course !== null ? ((fix.course - previous.course + 540) % 360) - 180 : 0;
               const lat = (speed * ((turn * Math.PI) / 180)) / seconds / GRAVITY;
               pushSample(lat, lon, 0.5, false);
-              note.textContent = "Estimated from GPS: this browser has no motion sensor.";
             }
           }
           previous = fix;
         },
         (error) => {
+          note.classList.remove("hidden");
           note.textContent =
             error.code === error.PERMISSION_DENIED ? "No motion sensor here, and location permission was denied." : "No motion sensor here, and no GPS signal.";
         },
