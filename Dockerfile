@@ -20,6 +20,9 @@ COPY index.html style.css ./public/
 COPY js ./public/js
 COPY icons ./public/icons
 
+# Stamp the page with the build time (shown in About). The layer is cached, so the time changes only with the files.
+RUN sed -i "s/__BUILD_TIME__/$(date -u +%Y-%m-%dT%H:%M:%SZ)/" ./public/index.html && ! grep -q __BUILD_TIME__ ./public/index.html
+
 ENV PORT=8080
 
 EXPOSE 8080

@@ -4525,6 +4525,13 @@
     gap: var(--space-1);
     color: var(--color-muted);
     font-size: 0.8rem;
+    flex-wrap: wrap;
+  }
+
+  .about__build {
+    flex-basis: 100%;
+    text-align: center;
+    font-size: 0.7rem;
   }
 
   .about__github {

@@ -8,6 +8,7 @@ export default class SettingsController {
     this.#storage = storage;
 
     this.#bindPersistentEvents();
+    this.#renderBuildTime();
   }
 
   setJellyfinService(jellyfinService) {
@@ -16,6 +17,15 @@ export default class SettingsController {
 
   openModal() {
     this.#app.openModal("settingsModal");
+  }
+
+  /** Shows when this page was built, so an old cached copy in the car is easy to spot. */
+  #renderBuildTime() {
+    const label = document.getElementById("buildTime");
+    // No label: an older cached index.html. No valid date: not a Docker build, so "Development build" stays.
+    const built = new Date(label?.dateTime);
+    if (Number.isNaN(built.getTime())) return;
+    label.textContent = `Build: ${built.toLocaleString([], { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}`;
   }
 
   #bindPersistentEvents() {
