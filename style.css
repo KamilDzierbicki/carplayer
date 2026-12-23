@@ -49,6 +49,7 @@
     --lch-accent: 55.6% 0.19 266;
     --lch-accent-hover: 49% 0.17 266;
     --lch-border: 100% 0 0 / 0.1;
+    --lch-record: 78% 0.16 154;
 
     --color-canvas: oklch(var(--lch-canvas));
     --color-surface-1: oklch(var(--lch-surface-1));
@@ -59,6 +60,7 @@
     --color-accent: oklch(var(--lch-accent));
     --color-accent-hover: oklch(var(--lch-accent-hover));
     --color-border: oklch(var(--lch-border));
+    --color-record: oklch(var(--lch-record));
     --color-glass: color-mix(in srgb, var(--color-surface-1) 88%, transparent);
     --color-player-glass: color-mix(in srgb, var(--color-surface-1) 58%, transparent);
     --color-player-glass-strong: color-mix(in srgb, var(--color-surface-2) 66%, transparent);
@@ -113,6 +115,7 @@
     --lch-ink: 21.4% 0.012 265;
     --lch-muted: 47.5% 0.007 260;
     --lch-border: 21.4% 0.012 265 / 0.1;
+    --lch-record: 48% 0.13 154;
   }
 }
 
@@ -4928,24 +4931,55 @@
     white-space: nowrap;
   }
 
-  .widget-perf__splits {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr));
-    gap: var(--space-1);
+  /* Twelve columns fit the car screen; a phone scrolls them under the fixed first column */
+  .widget-perf__launches {
+    overflow-x: auto;
+    scrollbar-width: thin;
   }
 
-  .widget-perf__split {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    padding: var(--space-1);
-    border-radius: var(--radius-sm);
-    background: var(--color-surface-2);
-    font-size: 0.85rem;
+  .widget-perf__table {
+    inline-size: 100%;
+    border-collapse: collapse;
+    font-size: 0.95rem;
     font-variant-numeric: tabular-nums;
+    white-space: nowrap;
 
-    & .widget-perf__time {
-      font-size: 1rem;
+    & th,
+    & td {
+      padding: 0.4rem 0.3rem;
+      border-block-end: 1px solid var(--color-border);
+      text-align: end;
+    }
+
+    & th {
+      color: var(--color-muted);
+      font-size: 0.8rem;
+      font-weight: 400;
+    }
+
+    & th:first-child {
+      position: sticky;
+      inset-inline-start: 0;
+      background: var(--color-surface-1);
+      text-align: start;
+    }
+
+    & tr.is-now > * {
+      background: var(--color-surface-2);
+      color: var(--color-ink);
+      font-weight: 500;
+    }
+
+    & .is-best td,
+    & td.is-record {
+      color: var(--color-record);
+      font-weight: 700;
+    }
+
+    /* Underlined too, so a record does not depend on seeing the colour */
+    & td.is-record {
+      text-decoration: underline 2px;
+      text-underline-offset: 0.2em;
     }
   }
 }

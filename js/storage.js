@@ -436,13 +436,26 @@ export default class StorageService {
     this.#writeJson("carplayer_radio_favorites", stations);
   }
 
-  /** Acceleration runs from the GPS timer, newest first: { mode, seconds, at, trapKmh (quarter mile), splits (0-120: seconds at 10, 20, ... 120 km/h) }. */
+  /** Acceleration runs from the GPS timer, newest first: { mode, seconds, at, trapKmh (quarter mile) }. */
   getAccelRuns() {
     return this.#readJson("carplayer_accel_runs", []);
   }
 
   saveAccelRuns(runs) {
     this.#writeJson("carplayer_accel_runs", runs);
+  }
+
+  /**
+   * Launches from standstill, newest first: { at, splits (seconds at 10, 20, ... km/h, up to the speed reached) }.
+   * They used to be kept only inside full 0-120 runs, so those are the starting list until the first save here.
+   */
+  getLaunches() {
+    return this.#readJson("carplayer_launches", null)
+      ?? this.getAccelRuns().filter((run) => Array.isArray(run.splits)).map(({ at, splits }) => ({ at, splits }));
+  }
+
+  saveLaunches(launches) {
+    this.#writeJson("carplayer_launches", launches);
   }
 
   /**
@@ -485,7 +498,7 @@ export default class StorageService {
   #isTransferableKey(key) {
     return typeof key === "string"
       && key.startsWith("carplayer_")
-      && !["carplayer_history", "carplayer_positions", "carplayer_active_tab", "carplayer_accel_runs"].includes(key);
+      && !["carplayer_history", "carplayer_positions", "carplayer_active_tab", "carplayer_accel_runs", "carplayer_launches"].includes(key);
   }
 
   #readJson(key, fallback) {

@@ -12,6 +12,8 @@ const ALTITUDE_STEP_MS = 10 * 1000;
 // GPS altitude wobbles by a few metres while standing; smaller changes are not counted as climbing or descending.
 const CLIMB_STEP_M = 5;
 const MAX_SAVED_RUNS = 100;
+// A launch that ends early is kept from this speed up; slower ones are ordinary starts in traffic.
+const MIN_LAUNCH_KMH = 50;
 
 export const RUN_MODES = Object.freeze([
   { id: "0-100", from: 0, to: 100, limitMs: 30 * 1000 },
@@ -25,6 +27,12 @@ export const RUN_MODES = Object.freeze([
   // A quarter mile from standstill, timed by distance; the speed at the line is saved as the trap speed.
   { id: "1/4 mile", from: 0, distanceM: 402.336, limitMs: 40 * 1000 },
 ]);
+
+/** Fastest time at each split over the given launches, Infinity where no launch got that far. */
+export function bestSplits(launches) {
+  const { to, splitKmh } = RUN_MODES.find((mode) => mode.splitKmh);
+  return Array.from({ length: to / splitKmh }, (_, index) => Math.min(...launches.map(({ splits }) => splits[index] ?? Infinity)));
+}
 
 /**
  * One GPS feed for the driving widgets (acceleration timer, G-force, trip, speed and altitude charts). It starts with the
@@ -71,8 +79,9 @@ export default class GpsTracker {
       // Grows with every run saved in this session, so a widget knows when to reload the history.
       savedRuns: this.#savedRuns,
       runs: Object.fromEntries(RUN_MODES.map((mode) => [mode.id, { ...(this.#runs.get(mode.id) || { phase: "idle" }) }])),
-      // Split times (ms from the start) of the current or latest launch, kept after it ends or stops short of 120.
-      splits: this.#lastSplits && { ...this.#lastSplits },
+      // Split times (seconds from the start) of the current or latest launch, kept after it ends or stops short of
+      // 120; at is the same as in its saved launch.
+      splits: this.#lastSplits && { ...this.#lastSplits, times: this.#lastSplits.times.map(GpsTracker.#toSeconds) },
       timingPaused: this.#timingPaused,
     };
   }
@@ -199,14 +208,17 @@ export default class GpsTracker {
         next.launch = null;
       }
       if (gap > MAX_RUN_FIX_GAP_MS || fix.kmh < next.maxKmh - RUN_DROP_KMH || fix.time - next.start > mode.limitMs) {
-        if (mode.splitKmh && this.#lastSplits) this.#lastSplits = { ...this.#lastSplits, active: false };
+        if (mode.splitKmh) {
+          this.#lastSplits = { ...this.#lastSplits, times: next.splits, active: false };
+          if (next.splits.length * mode.splitKmh >= MIN_LAUNCH_KMH) this.#saveLaunch();
+        }
         return { phase: "idle" };
       }
       if (mode.splitKmh) {
         for (let kmh = (next.splits.length + 1) * mode.splitKmh; kmh <= Math.min(fix.kmh, mode.to); kmh += mode.splitKmh) {
           next.splits = [...next.splits, GpsTracker.#crossing(previous, fix, kmh) - next.start];
         }
-        this.#lastSplits = { times: next.splits, active: fix.kmh < mode.to };
+        this.#lastSplits = { ...this.#lastSplits, times: next.splits, active: fix.kmh < mode.to };
       }
       if (mode.distanceM) {
         const segment = ((previous.kmh + fix.kmh) / 2 / 3.6) * (gap / 1000);
@@ -220,7 +232,8 @@ export default class GpsTracker {
         next.distanceM += segment;
       } else if (fix.kmh >= mode.to) {
         const end = GpsTracker.#crossing(previous, fix, mode.to);
-        this.#saveRun(mode, end - next.start, mode.splitKmh ? { splits: next.splits.map((ms) => Math.round(ms / 10) / 100) } : {});
+        if (mode.splitKmh) this.#saveLaunch();
+        this.#saveRun(mode, end - next.start);
         return { phase: "idle" };
       }
       return { ...next, maxKmh: Math.max(next.maxKmh, fix.kmh) };
@@ -233,7 +246,7 @@ export default class GpsTracker {
       const started = { phase: "running", maxKmh: fix.kmh };
       if (mode.splitKmh) {
         started.splits = [];
-        this.#lastSplits = { times: [], active: true };
+        this.#lastSplits = { times: [], active: true, at: Date.now() };
       }
       return mode.from === 0
         ? { ...started, start: previous.time, launch: fix }
@@ -247,8 +260,23 @@ export default class GpsTracker {
     return a.time + ((kmh - a.kmh) / (b.kmh - a.kmh)) * (b.time - a.time);
   }
 
+  static #toSeconds(ms) {
+    return Math.round(ms / 10) / 100;
+  }
+
+  /** Saves the splits of the launch that has just ended. A launch that holds a record outlives the cap. */
+  #saveLaunch() {
+    const { at, times } = this.#lastSplits;
+    const launches = [{ at, splits: times.map(GpsTracker.#toSeconds) }, ...this.#storage.getLaunches()];
+    const best = bestSplits(launches);
+    this.#storage.saveLaunches(
+      launches.filter(({ splits }, index) => index < MAX_SAVED_RUNS || splits.some((seconds, split) => seconds === best[split])),
+    );
+    this.#savedRuns += 1;
+  }
+
   #saveRun(mode, ms, extra) {
-    const run = { mode: mode.id, seconds: Math.round(ms / 10) / 100, at: Date.now(), ...extra };
+    const run = { mode: mode.id, seconds: GpsTracker.#toSeconds(ms), at: Date.now(), ...extra };
     this.#storage.saveAccelRuns([run, ...this.#storage.getAccelRuns()].slice(0, MAX_SAVED_RUNS));
     this.#savedRuns += 1;
   }

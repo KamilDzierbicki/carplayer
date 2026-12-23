@@ -1,5 +1,5 @@
 import VideoTileRenderer from "./video-tile-renderer.js";
-import { RUN_MODES } from "./gps-tracker.js";
+import { RUN_MODES, bestSplits } from "./gps-tracker.js";
 
 /**
  * Dashboard widget definitions.
@@ -881,10 +881,21 @@ function bestTimes(runs) {
   ]));
 }
 
+// Launches listed under the current one in the Performance widget.
+const LAUNCH_HISTORY = 5;
+
+/** When a launch started: the time today, the day for older ones. */
+function launchLabel(at) {
+  const date = new Date(at);
+  return date.toDateString() === new Date().toDateString()
+    ? date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    : date.toLocaleDateString([], { day: "numeric", month: "short" });
+}
+
 /**
  * Performance meter: a speed dial with every timed run next to it (0-100, 0-120, 60-100, 80-120, 100-200, 0-200 and the
- * quarter mile with its trap speed), then the 0-10 ... 0-120 splits of the latest launch. The latest result is
- * highlighted; runs start on their own (see GpsTracker) unless timing is paused with the button.
+ * quarter mile with its trap speed), then a table of launches with their 0-10 ... 0-120 splits: the best of each,
+ * the current or latest launch and the ones before it, with the records marked. The latest result is highlighted; runs start on their own (see GpsTracker) unless timing is paused with the button.
  */
 const performanceWidget = {
   id: "performance",
@@ -911,27 +922,41 @@ const performanceWidget = {
       return [mode.id, { row, best, time, last: "--" }];
     }));
     const splitsMode = RUN_MODES.find((mode) => mode.splitKmh);
-    const splitsGrid = el("div", "widget-perf__splits");
-    const splitCells = Array.from({ length: splitsMode.to / splitsMode.splitKmh }, (_, index) => {
-      const box = el("div", "widget-perf__split");
-      const time = el("span", "widget-perf__time", "--");
-      const best = el("span", "widget-note", "");
-      box.append(el("span", "widget-note", `0-${(index + 1) * splitsMode.splitKmh}`), time, best);
-      splitsGrid.append(box);
-      return { time, best };
+    const launchesBox = el("div", "widget-perf__launches");
+    const table = el("table", "widget-perf__table");
+    const tableRow = (label, tag) => {
+      const row = el("tr");
+      const head = el("th", "", label);
+      head.scope = "row";
+      const cells = Array.from({ length: splitsMode.to / splitsMode.splitKmh }, () => el(tag, "", "--"));
+      row.append(head, ...cells);
+      table.append(row);
+      return { row, head, cells };
+    };
+    tableRow("km/h", "th").cells.forEach((cell, index) => {
+      cell.scope = "col";
+      cell.textContent = `0-${(index + 1) * splitsMode.splitKmh}`;
     });
+    const bestRow = tableRow("Best", "td");
+    bestRow.row.className = "is-best";
+    const nowRow = tableRow("Now", "td");
+    nowRow.row.className = "is-now";
+    const historyRows = Array.from({ length: LAUNCH_HISTORY }, () => tableRow("", "td"));
+    launchesBox.append(table);
     const note = el("p", "widget-note", "Waiting for GPS...");
     const actions = el("div", "button-row");
     const toggle = el("button", "btn btn--ghost btn--compact", "Pause timing");
     toggle.type = "button";
     actions.append(toggle);
     layout.append(dial, list);
-    body.append(layout, splitsGrid, note, actions);
+    body.append(layout, launchesBox, note, actions);
 
     let state = ctx.gps.state;
     let renderedRuns = -1;
     let ticker = 0;
     let kmh = 0;
+    let launches = [];
+    let best = [];
 
     // The dial is redrawn on each GPS fix (about once a second), on resize and on a theme change, while visible.
     const draw = () => {
@@ -983,24 +1008,37 @@ const performanceWidget = {
     const renderRuns = () => {
       renderedRuns = state.savedRuns;
       const runs = ctx.storage.getAccelRuns();
-      const best = bestTimes(runs);
+      const fastest = bestTimes(runs);
       rows.forEach((row, id) => {
         const last = runs.find((run) => run.mode === id);
         row.last = last ? `${last.seconds.toFixed(2)} s${last.trapKmh ? ` @ ${last.trapKmh}` : ""}` : "--";
-        row.best.textContent = Number.isFinite(best[id]) ? `best ${best[id].toFixed(2)}` : "";
+        row.best.textContent = Number.isFinite(fastest[id]) ? `best ${fastest[id].toFixed(2)}` : "";
         row.row.classList.toggle("is-latest", Boolean(last) && last === runs[0]);
       });
-      const splitRuns = runs.filter((run) => run.mode === splitsMode.id && Array.isArray(run.splits));
-      splitCells.forEach((cell, index) => {
-        const bestSplit = Math.min(...splitRuns.map((run) => run.splits[index]).filter(Number.isFinite));
-        cell.best.textContent = Number.isFinite(bestSplit) ? `best ${bestSplit.toFixed(2)}` : "";
+      launches = ctx.storage.getLaunches();
+      best = bestSplits(launches);
+    };
+
+    // A launch in progress is marked as soon as it beats a saved record; the Best row follows once it is saved.
+    const fillRow = ({ cells }, times, isRecord) => {
+      cells.forEach((cell, index) => {
+        const seconds = times[index];
+        cell.textContent = Number.isFinite(seconds) ? seconds.toFixed(1) : "--";
+        cell.classList.toggle("is-record", Number.isFinite(seconds) && isRecord(seconds, best[index]));
       });
     };
 
-    const renderSplits = () => {
-      const times = state.splits?.times || [];
-      splitCells.forEach((cell, index) => {
-        cell.time.textContent = Number.isFinite(times[index]) ? (times[index] / 1000).toFixed(2) : "--";
+    const renderLaunches = () => {
+      const now = state.splits;
+      fillRow(bestRow, best, () => false);
+      fillRow(nowRow, now?.times || [], (seconds, record) => (now.active ? seconds <= record : seconds === record));
+      const earlier = launches.filter((launch) => launch.at !== now?.at);
+      historyRows.forEach((row, index) => {
+        const launch = earlier[index];
+        row.row.classList.toggle("hidden", !launch);
+        if (!launch) return;
+        row.head.textContent = launchLabel(launch.at);
+        fillRow(row, launch.splits, (seconds, record) => seconds === record);
       });
     };
 
@@ -1035,7 +1073,7 @@ const performanceWidget = {
       else note.textContent = state.fix ? "Runs start on their own: stop for 0-100, 0-200 and 1/4 mile, or speed up past 60, 80 or 100 while driving." : "Waiting for GPS...";
       if (state.savedRuns !== renderedRuns) renderRuns();
       renderTimes();
-      renderSplits();
+      renderLaunches();
       draw();
     };
 
@@ -1116,7 +1154,7 @@ const accelWidget = {
         );
         return row;
       }));
-      clear.classList.toggle("hidden", !runs.length);
+      clear.classList.toggle("hidden", !runs.length && !ctx.storage.getLaunches().length);
     };
 
     // A running timer counts up ten times a second; the ticker stops as soon as no run is in progress.
@@ -1148,6 +1186,7 @@ const accelWidget = {
     clear.addEventListener("click", () => {
       if (!confirm("Delete all saved acceleration runs?")) return;
       ctx.storage.saveAccelRuns([]);
+      ctx.storage.saveLaunches([]);
       renderRuns();
     });
 
