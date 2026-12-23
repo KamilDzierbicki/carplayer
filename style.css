@@ -4817,6 +4817,10 @@
     gap: var(--space-2);
   }
 
+  .widget-accel__modes {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
   .widget-accel__mode,
   .widget-trip__cell {
     display: flex;

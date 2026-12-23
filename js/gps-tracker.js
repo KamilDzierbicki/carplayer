@@ -17,6 +17,8 @@ export const RUN_MODES = Object.freeze([
   { id: "0-100", from: 0, to: 100, limitMs: 30 * 1000 },
   // Also records the time at every 10 km/h on the way (0-10, 0-20, ... 0-120).
   { id: "0-120", from: 0, to: 120, splitKmh: 10, limitMs: 40 * 1000 },
+  // Rolling runs: driving below the start speed arms them, so the car never has to stop.
+  { id: "60-100", from: 60, to: 100, limitMs: 20 * 1000 },
   { id: "80-120", from: 80, to: 120, limitMs: 20 * 1000 },
   { id: "100-200", from: 100, to: 200, limitMs: 45 * 1000 },
   { id: "0-200", from: 0, to: 200, limitMs: 60 * 1000 },
@@ -25,7 +27,7 @@ export const RUN_MODES = Object.freeze([
 ]);
 
 /**
- * One GPS feed for the driving widgets (acceleration timer, trip, speed and altitude charts). It starts with the
+ * One GPS feed for the driving widgets (acceleration timer, G-force, trip, speed and altitude charts). It starts with the
  * first subscriber and keeps running for the life of the page, so trips and runs are recorded while the dashboard
  * is hidden behind a video or another tab. Acceleration runs are saved through StorageService.
  */
@@ -114,13 +116,14 @@ export default class GpsTracker {
   }
 
   #onPosition(position) {
-    const { speed, altitude, latitude, longitude } = position.coords;
+    const { speed, heading, altitude, latitude, longitude } = position.coords;
     const fix = {
       time: position.timestamp,
       // The device clock when the fix arrived: GPS time and the local clock can differ by seconds.
       receivedAt: Date.now(),
       kmh: Number.isFinite(speed) ? Math.max(0, speed * 3.6) : null,
       altitude: Number.isFinite(altitude) ? altitude : null,
+      heading,
       latitude,
       longitude,
     };
@@ -168,7 +171,7 @@ export default class GpsTracker {
   }
 
   /**
-   * One step of a run's state machine: idle -> armed (standing for 0-100, below 80 for 80-120) -> running -> idle.
+   * One step of a run's state machine: idle -> armed (standing for 0-100, below 60 for 60-100) -> running -> idle.
    * Fixes come about once a second, so the moments the speed passes the start and finish marks are interpolated
    * between two fixes; without that a time could be a whole second off.
    */

@@ -432,6 +432,11 @@ const TRAIL_MS = 1500;
 // costs a quarter of the canvas work on the car's CPU.
 const GFORCE_FRAME_MS = 66;
 
+// Only phones and tablets have a motion sensor worth reading. The Tesla browser (desktop Linux) can
+// fire devicemotion events too, but without real data, and one changed reading was enough to turn the GPS estimate off.
+const HAS_MOTION_SENSOR =
+  /Android|iPhone|iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+
 /** Compass course in degrees from one GPS fix to the next. */
 function courseBetween(from, to) {
   const rad = Math.PI / 180;
@@ -445,7 +450,7 @@ function courseBetween(from, to) {
 
 /**
  * Sports-car style G-meter from the browser's motion sensors (phone in the car). The car screen has no
- * motion sensors, so there the widget estimates the forces from GPS instead. The dot shows the force felt in the seat: braking pushes it up, accelerating down,
+ * motion sensors, so there the widget estimates the forces from the shared GPS feed instead. The dot shows the force felt in the seat: braking pushes it up, accelerating down,
  * a left turn pushes it right. Calibrate once the phone sits still in its mount: that sample defines
  * "down" and the phone's x axis defines "right", so any mounting angle works.
  */
@@ -456,7 +461,7 @@ const gForceWidget = {
   sizes: ["m", "s"],
   defaultSize: "s",
   defaultEnabled: true,
-  mount(body) {
+  mount(body, ctx) {
     const canvas = el("canvas", "widget-gforce__canvas");
     const readout = el("div", "widget-gforce__readout");
     const now = el("span", "widget-gforce__now", "0.00 g");
@@ -485,7 +490,7 @@ const gForceWidget = {
     let lastDraw = 0;
     let lastPeaksRender = 0;
     let onScreen = false;
-    let gpsWatch = null;
+    let stopGps = null;
     let fallbackTimer = 0;
 
     // Visible to the driver: page in front, widget scrolled into view, no player covering the dashboard.
@@ -522,8 +527,8 @@ const gForceWidget = {
       if (!a || a.x === null) return;
       const v = [a.x, a.y, a.z];
       if (!gotMotion) {
-        // The Tesla browser fires devicemotion events without real data (zeros or a frozen reading), which used to
-        // block the GPS estimate. Only a vector of about 1 g that changes counts as a sensor.
+        // Some browsers fire devicemotion events without real data (zeros or a frozen reading). Only a vector of
+        // about 1 g that changes counts as a sensor.
         const magnitude = Math.hypot(...v);
         if (magnitude < 4 || magnitude > 20) return;
         if (!firstMotion) {
@@ -534,9 +539,9 @@ const gForceWidget = {
         gotMotion = true;
       }
       // A sensor that answers late wins over the GPS estimate.
-      if (gpsWatch !== null) {
-        navigator.geolocation.clearWatch(gpsWatch);
-        gpsWatch = null;
+      if (stopGps) {
+        stopGps();
+        stopGps = null;
         calibrate.classList.remove("hidden");
         note.classList.remove("hidden");
       }
@@ -588,45 +593,34 @@ const gForceWidget = {
     // GPS fallback: the speed change gives braking and acceleration, speed times the turn rate gives the side
     // force. A fix comes about once a second, so the meter is coarser than with a motion sensor.
     const startGps = () => {
-      if (!navigator.geolocation) {
-        note.textContent = "No motion sensor or GPS in this browser.";
-        return;
-      }
-      if (gpsWatch !== null) return;
-      // The GPS meter speaks for itself: no text under it unless something fails.
+      if (stopGps) return;
       calibrate.classList.add("hidden");
-      note.classList.add("hidden");
       let previous = null;
-      gpsWatch = navigator.geolocation.watchPosition(
-        (position) => {
-          // A fix after a lost signal (tunnel) clears the error again.
-          note.classList.add("hidden");
-          const { speed, heading, latitude, longitude } = position.coords;
-          if (!Number.isFinite(speed)) return;
-          const fix = { speed, latitude, longitude, time: position.timestamp, course: null };
-          if (previous) {
-            const seconds = (fix.time - previous.time) / 1000;
-            if (seconds < 0.2) return;
-            // The course is meaningless when standing still; from two positions it needs a few metres of travel.
-            if (speed > 1 && Number.isFinite(heading)) fix.course = heading;
-            else if (speed > 3) fix.course = courseBetween(previous, fix);
-            if (seconds <= 5) {
-              const lon = (speed - previous.speed) / seconds / GRAVITY;
-              const turn =
-                fix.course !== null && previous.course !== null ? ((fix.course - previous.course + 540) % 360) - 180 : 0;
-              const lat = (speed * ((turn * Math.PI) / 180)) / seconds / GRAVITY;
-              pushSample(lat, lon, 0.5, false);
-            }
+      const update = ({ error, fix }) => {
+        // The GPS meter speaks for itself: a text shows only while there is no speed to work with.
+        const hasSpeed = Number.isFinite(fix?.kmh);
+        note.classList.toggle("hidden", !error && hasSpeed);
+        note.textContent = error || (fix ? "GPS gives no speed yet." : "Waiting for GPS...");
+        if (!hasSpeed || fix.time === previous?.time) return;
+        const speed = fix.kmh / 3.6;
+        const current = { speed, latitude: fix.latitude, longitude: fix.longitude, time: fix.time, course: null };
+        if (previous) {
+          const seconds = (fix.time - previous.time) / 1000;
+          // The course is meaningless when standing still; from two positions it needs a few metres of travel.
+          if (speed > 1 && Number.isFinite(fix.heading)) current.course = fix.heading;
+          else if (speed > 3) current.course = courseBetween(previous, current);
+          if (seconds <= 5) {
+            const lon = (speed - previous.speed) / seconds / GRAVITY;
+            const turn =
+              current.course !== null && previous.course !== null ? ((current.course - previous.course + 540) % 360) - 180 : 0;
+            const lat = (speed * ((turn * Math.PI) / 180)) / seconds / GRAVITY;
+            pushSample(lat, lon, 0.5, false);
           }
-          previous = fix;
-        },
-        (error) => {
-          note.classList.remove("hidden");
-          note.textContent =
-            error.code === error.PERMISSION_DENIED ? "No motion sensor here, and location permission was denied." : "No motion sensor here, and no GPS signal.";
-        },
-        { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 },
-      );
+        }
+        previous = current;
+      };
+      stopGps = ctx.gps.subscribe(update);
+      update(ctx.gps.state);
     };
 
     const onOrientation = (event) => {
@@ -735,8 +729,10 @@ const gForceWidget = {
       }, 2500);
     };
 
-    // iOS asks for permission, and only after a tap.
-    if (typeof DeviceMotionEvent !== "undefined" && typeof DeviceMotionEvent.requestPermission === "function") {
+    if (!HAS_MOTION_SENSOR || typeof DeviceMotionEvent === "undefined") {
+      startGps();
+    } else if (typeof DeviceMotionEvent.requestPermission === "function") {
+      // iOS asks for permission, and only after a tap.
       note.textContent = "Tap Enable sensors to use the phone's accelerometer.";
       const enable = el("button", "btn btn--primary btn--compact", "Enable sensors");
       enable.type = "button";
@@ -755,8 +751,6 @@ const gForceWidget = {
         }
       });
       actions.prepend(enable);
-    } else if (typeof DeviceMotionEvent === "undefined") {
-      startGps();
     } else {
       start();
     }
@@ -783,7 +777,7 @@ const gForceWidget = {
     return () => {
       clearTimeout(frame);
       clearTimeout(fallbackTimer);
-      if (gpsWatch !== null) navigator.geolocation.clearWatch(gpsWatch);
+      stopGps?.();
       resizeObserver.disconnect();
       themeObserver.disconnect();
       intersectionObserver.disconnect();
@@ -888,7 +882,7 @@ function bestTimes(runs) {
 }
 
 /**
- * Performance meter: a speed dial with every timed run next to it (0-100, 0-120, 80-120, 100-200, 0-200 and the
+ * Performance meter: a speed dial with every timed run next to it (0-100, 0-120, 60-100, 80-120, 100-200, 0-200 and the
  * quarter mile with its trap speed), then the 0-10 ... 0-120 splits of the latest launch. The latest result is
  * highlighted; runs start on their own (see GpsTracker) unless timing is paused with the button.
  */
@@ -1038,7 +1032,7 @@ const performanceWidget = {
       toggle.textContent = state.timingPaused ? "Resume timing" : "Pause timing";
       if (state.error) note.textContent = state.error;
       else if (state.timingPaused) note.textContent = "Timing is paused. Tap Resume timing to time your runs.";
-      else note.textContent = state.fix ? "Runs start on their own: stop the car for 0-100, 0-200 and 1/4 mile." : "Waiting for GPS...";
+      else note.textContent = state.fix ? "Runs start on their own: stop for 0-100, 0-200 and 1/4 mile, or speed up past 60, 80 or 100 while driving." : "Waiting for GPS...";
       if (state.savedRuns !== renderedRuns) renderRuns();
       renderTimes();
       renderSplits();
@@ -1064,11 +1058,12 @@ const performanceWidget = {
 
 const RUN_HINTS = {
   "0-100": { idle: "Stop the car to start.", armed: "Ready: go." },
+  "60-100": { idle: "Slow below 60 km/h to start.", armed: "Ready: accelerate past 60." },
   "80-120": { idle: "Slow below 80 km/h to start.", armed: "Ready: accelerate past 80." },
 };
 
 /**
- * 0-100 and 80-120 km/h times from GPS speed. Runs start and stop on their own (see GpsTracker) and stay in
+ * 0-100, 60-100 and 80-120 km/h times from GPS speed. Runs start and stop on their own (see GpsTracker) and stay in
  * this browser, so the list compares every run with the best one of its kind.
  */
 const accelWidget = {
