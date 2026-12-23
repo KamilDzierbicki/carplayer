@@ -1,5 +1,5 @@
 import VideoTileRenderer from "./video-tile-renderer.js";
-import { RUN_MODES, bestSplits } from "./gps-tracker.js";
+import { RUN_MODES, bestSplits, splitTimes } from "./gps-tracker.js";
 
 /**
  * Dashboard widget definitions.
@@ -398,30 +398,25 @@ const speedWidget = {
   sizes: ["m", "s"],
   defaultSize: "s",
   defaultEnabled: true,
-  mount(body) {
+  mount(body, ctx) {
     const value = el("div", "widget-speed__value", "--");
     const unit = el("div", "widget-speed__unit", "km/h");
     const note = el("div", "widget-note", "Waiting for GPS...");
     body.append(value, unit, note);
 
-    if (!navigator.geolocation) {
-      note.textContent = "Location is not available in this browser.";
-      return () => {};
-    }
-
-    const watchId = navigator.geolocation.watchPosition(
-      (position) => {
-        const speed = position.coords.speed;
-        // speed is null when the device cannot measure it (for example standing still on a desktop).
-        value.textContent = Number.isFinite(speed) ? String(Math.round(speed * 3.6)) : "0";
-        note.textContent = `Accuracy ±${Math.round(position.coords.accuracy)} m`;
-      },
-      (error) => {
-        note.textContent = error.code === error.PERMISSION_DENIED ? "Location permission denied." : "GPS signal unavailable.";
-      },
-      { enableHighAccuracy: true, maximumAge: 1000, timeout: 15000 },
-    );
-    return () => navigator.geolocation.clearWatch(watchId);
+    const update = ({ error, fix }) => {
+      // The speed is null when the device cannot measure it (for example standing still on a desktop).
+      if (fix) value.textContent = String(Math.round(fix.kmh ?? 0));
+      if (error) note.textContent = error;
+      else if (fix) {
+        // How often fixes come and whose clock times them: what G-force and run timing depend on.
+        const rate = fix.ms ? `, every ${(fix.ms / 1000).toFixed(1)} s (${fix.gpsClock ? "GPS" : "car"} clock)` : "";
+        note.textContent = `Accuracy ±${Math.round(fix.accuracy)} m${rate}`;
+      }
+    };
+    const unsubscribe = ctx.gps.subscribe(update);
+    update(ctx.gps.state);
+    return unsubscribe;
   },
 };
 
@@ -894,8 +889,10 @@ function launchLabel(at) {
 
 /**
  * Performance meter: a speed dial with every timed run next to it (0-100, 0-120, 60-100, 80-120, 100-200, 0-200 and the
- * quarter mile with its trap speed), then a table of launches with their 0-10 ... 0-120 splits: the best of each,
- * the current or latest launch and the ones before it, with the records marked. The latest result is highlighted; runs start on their own (see GpsTracker) unless timing is paused with the button.
+ * quarter mile with its trap speed), then a table of launches with a time per 10 km/h, from 0 (0-70) or of each step
+ * alone (60-70, which also lists runs started while driving): the best of each, the current or latest launch and the
+ * ones before it, with the records marked. The latest result is highlighted; runs start on their own (see GpsTracker)
+ * unless timing is paused with the button.
  */
 const performanceWidget = {
   id: "performance",
@@ -933,9 +930,21 @@ const performanceWidget = {
       table.append(row);
       return { row, head, cells };
     };
-    tableRow("km/h", "th").cells.forEach((cell, index) => {
-      cell.scope = "col";
-      cell.textContent = `0-${(index + 1) * splitsMode.splitKmh}`;
+    const headCells = tableRow("km/h", "th").cells;
+    headCells.forEach((cell) => { cell.scope = "col"; });
+    const views = el("div", "chip-row");
+    const viewChips = [["From 0", false], ["Every 10 km/h", true]].map(([label, value]) => {
+      const chip = el("button", "chip", label);
+      chip.type = "button";
+      chip.addEventListener("click", () => {
+        byStep = value;
+        ctx.storage.saveSplitsByStep(value);
+        renderView();
+        renderRuns();
+        renderLaunches();
+      });
+      views.append(chip);
+      return { chip, value };
     });
     const bestRow = tableRow("Best", "td");
     bestRow.row.className = "is-best";
@@ -949,7 +958,7 @@ const performanceWidget = {
     toggle.type = "button";
     actions.append(toggle);
     layout.append(dial, list);
-    body.append(layout, launchesBox, note, actions);
+    body.append(layout, views, launchesBox, note, actions);
 
     let state = ctx.gps.state;
     let renderedRuns = -1;
@@ -957,6 +966,18 @@ const performanceWidget = {
     let kmh = 0;
     let launches = [];
     let best = [];
+    let byStep = ctx.storage.getSplitsByStep();
+
+    const renderView = () => {
+      viewChips.forEach(({ chip, value }) => {
+        chip.classList.toggle("is-active", value === byStep);
+        chip.setAttribute("aria-pressed", String(value === byStep));
+      });
+      headCells.forEach((cell, index) => {
+        cell.textContent = `${byStep ? index * splitsMode.splitKmh : 0}-${(index + 1) * splitsMode.splitKmh}`;
+      });
+    };
+    renderView();
 
     // The dial is redrawn on each GPS fix (about once a second), on resize and on a theme change, while visible.
     const draw = () => {
@@ -1015,8 +1036,9 @@ const performanceWidget = {
         row.best.textContent = Number.isFinite(fastest[id]) ? `best ${fastest[id].toFixed(2)}` : "";
         row.row.classList.toggle("is-latest", Boolean(last) && last === runs[0]);
       });
-      launches = ctx.storage.getLaunches();
-      best = bestSplits(launches);
+      // A run started while driving has no time from 0, so only the other view lists it.
+      launches = ctx.storage.getLaunches().filter((launch) => byStep || !launch.from);
+      best = bestSplits(launches, byStep);
     };
 
     // A launch in progress is marked as soon as it beats a saved record; the Best row follows once it is saved.
@@ -1031,14 +1053,14 @@ const performanceWidget = {
     const renderLaunches = () => {
       const now = state.splits;
       fillRow(bestRow, best, () => false);
-      fillRow(nowRow, now?.times || [], (seconds, record) => (now.active ? seconds <= record : seconds === record));
+      fillRow(nowRow, now ? splitTimes(now, byStep) : [], (seconds, record) => (now.active ? seconds <= record : seconds === record));
       const earlier = launches.filter((launch) => launch.at !== now?.at);
       historyRows.forEach((row, index) => {
         const launch = earlier[index];
         row.row.classList.toggle("hidden", !launch);
         if (!launch) return;
         row.head.textContent = launchLabel(launch.at);
-        fillRow(row, launch.splits, (seconds, record) => seconds === record);
+        fillRow(row, splitTimes(launch, byStep), (seconds, record) => seconds === record);
       });
     };
 
@@ -1068,9 +1090,11 @@ const performanceWidget = {
       kmh = Number.isFinite(state.fix?.kmh) ? state.fix.kmh : 0;
       speed.textContent = Number.isFinite(state.fix?.kmh) ? kmh.toFixed(1) : "--";
       toggle.textContent = state.timingPaused ? "Resume timing" : "Pause timing";
+      toggle.classList.toggle("btn--primary", state.timingPaused);
+      toggle.classList.toggle("btn--ghost", !state.timingPaused);
       if (state.error) note.textContent = state.error;
       else if (state.timingPaused) note.textContent = "Timing is paused. Tap Resume timing to time your runs.";
-      else note.textContent = state.fix ? "Runs start on their own: stop for 0-100, 0-200 and 1/4 mile, or speed up past 60, 80 or 100 while driving." : "Waiting for GPS...";
+      else note.textContent = state.fix ? "Runs start on their own: from a stop, or while driving (see Every 10 km/h)." : "Waiting for GPS...";
       if (state.savedRuns !== renderedRuns) renderRuns();
       renderTimes();
       renderLaunches();

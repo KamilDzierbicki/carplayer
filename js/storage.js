@@ -446,7 +446,8 @@ export default class StorageService {
   }
 
   /**
-   * Launches from standstill, newest first: { at, splits (seconds at 10, 20, ... km/h, up to the speed reached) }.
+   * Launches, newest first: { at, splits (seconds at 10, 20, ... km/h, up to the speed reached) }. One started while
+   * driving also has from (its first mark in km/h): it counts from there, and its splits below are null.
    * They used to be kept only inside full 0-120 runs, so those are the starting list until the first save here.
    */
   getLaunches() {
@@ -456,6 +457,15 @@ export default class StorageService {
 
   saveLaunches(launches) {
     this.#writeJson("carplayer_launches", launches);
+  }
+
+  /** Whether the launch table shows each 10 km/h step alone (60-70) instead of the time from 0 (0-70). */
+  getSplitsByStep() {
+    return localStorage.getItem("carplayer_splits_by_step") === "1";
+  }
+
+  saveSplitsByStep(byStep) {
+    localStorage.setItem("carplayer_splits_by_step", byStep ? "1" : "0");
   }
 
   /**

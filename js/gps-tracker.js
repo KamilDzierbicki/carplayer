@@ -2,6 +2,8 @@
 const STAND_KMH = 1;
 // A run that spans a longer gap between two fixes is too inaccurate to keep.
 const MAX_RUN_FIX_GAP_MS = 3000;
+// Below this speed a fix without a speed means the car has stopped; at a higher one the signal was lost.
+const STOPPING_KMH = 15;
 // A run ends without a result when the speed falls this far below its highest value (lifting off, braking).
 const RUN_DROP_KMH = 3;
 // Trip distance is not counted across longer gaps (tunnel, lost signal).
@@ -14,6 +16,8 @@ const CLIMB_STEP_M = 5;
 const MAX_SAVED_RUNS = 100;
 // A launch that ends early is kept from this speed up; slower ones are ordinary starts in traffic.
 const MIN_LAUNCH_KMH = 50;
+// A rolling run (started while driving) is kept once it covers this much, so small speed changes are not listed.
+const MIN_ROLLING_KMH = 20;
 
 export const RUN_MODES = Object.freeze([
   { id: "0-100", from: 0, to: 100, limitMs: 30 * 1000 },
@@ -28,14 +32,27 @@ export const RUN_MODES = Object.freeze([
   { id: "1/4 mile", from: 0, distanceM: 402.336, limitMs: 40 * 1000 },
 ]);
 
-/** Fastest time at each split over the given launches, Infinity where no launch got that far. */
-export function bestSplits(launches) {
+/**
+ * A launch as one time per 10 km/h: from 0 (0-10, 0-20, ...), or with byStep the time of each step alone (0-10,
+ * 10-20, ...). A rolling run has a from speed and no times from 0; steps it did not cover are null.
+ */
+export function splitTimes({ splits, from = 0 }, byStep) {
+  if (!byStep) return from ? [] : splits;
+  return splits.map((seconds, index) => {
+    const before = index ? splits[index - 1] : from ? null : 0;
+    return Number.isFinite(seconds) && Number.isFinite(before) ? Math.round((seconds - before) * 100) / 100 : null;
+  });
+}
+
+/** Fastest time in each column over the given launches, Infinity where no launch has one. */
+export function bestSplits(launches, byStep) {
   const { to, splitKmh } = RUN_MODES.find((mode) => mode.splitKmh);
-  return Array.from({ length: to / splitKmh }, (_, index) => Math.min(...launches.map(({ splits }) => splits[index] ?? Infinity)));
+  const times = launches.map((launch) => splitTimes(launch, byStep));
+  return Array.from({ length: to / splitKmh }, (_, index) => Math.min(...times.map((launch) => launch[index] ?? Infinity)));
 }
 
 /**
- * One GPS feed for the driving widgets (acceleration timer, G-force, trip, speed and altitude charts). It starts with the
+ * One GPS feed for the driving widgets (speed, acceleration timer, G-force, trip, speed and altitude charts). It starts with the
  * first subscriber and keeps running for the life of the page, so trips and runs are recorded while the dashboard
  * is hidden behind a video or another tab. Acceleration runs are saved through StorageService.
  */
@@ -45,6 +62,7 @@ export default class GpsTracker {
   #watchId = null;
   #listeners = new Set();
   #previous = null;
+  #deliveredAt = 0;
   #error = "";
   #speedSamples = [];
   #altitudeSamples = [];
@@ -78,10 +96,14 @@ export default class GpsTracker {
       trip: { ...this.#trip },
       // Grows with every run saved in this session, so a widget knows when to reload the history.
       savedRuns: this.#savedRuns,
-      runs: Object.fromEntries(RUN_MODES.map((mode) => [mode.id, { ...(this.#runs.get(mode.id) || { phase: "idle" }) }])),
-      // Split times (seconds from the start) of the current or latest launch, kept after it ends or stops short of
-      // 120; at is the same as in its saved launch.
-      splits: this.#lastSplits && { ...this.#lastSplits, times: this.#lastSplits.times.map(GpsTracker.#toSeconds) },
+      // A rolling run fills only the splits, so the 0-120 run itself stays idle then.
+      runs: Object.fromEntries(RUN_MODES.map((mode) => {
+        const run = this.#runs.get(mode.id);
+        return [mode.id, run && !run.from ? { ...run } : { phase: "idle" }];
+      })),
+      // The current or latest launch in the shape it is saved in ({ at, from, splits }), kept after it ends; active
+      // while it lasts.
+      splits: this.#lastSplits,
       timingPaused: this.#timingPaused,
     };
   }
@@ -120,25 +142,42 @@ export default class GpsTracker {
         this.#error = error.code === error.PERMISSION_DENIED ? "Location permission denied." : "GPS signal unavailable.";
         this.#notify();
       },
-      { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 },
+      { enableHighAccuracy: true, maximumAge: 1000, timeout: 15000 },
     );
   }
 
   #onPosition(position) {
-    const { speed, heading, altitude, latitude, longitude } = position.coords;
+    const { speed, heading, altitude, latitude, longitude, accuracy } = position.coords;
+    const previous = this.#previous;
+    const now = Date.now();
+    // The timestamp cannot be trusted in every car browser: it may stand still or use another unit, which used to
+    // stop G-force and run timing while the speed itself was fine. It counts only when it roughly agrees with the
+    // time between the arrivals; otherwise the arrivals are the clock.
+    const arrival = previous ? now - previous.receivedAt : 0;
+    const stamped = previous ? position.timestamp - previous.timestamp : 0;
+    const gpsClock = stamped > arrival / 3 && stamped < arrival * 3;
+    const ms = gpsClock ? stamped : arrival;
+    const stopped = !previous || (previous.kmh !== null && previous.kmh < STOPPING_KMH);
     const fix = {
-      time: position.timestamp,
-      // The device clock when the fix arrived: GPS time and the local clock can differ by seconds.
-      receivedAt: Date.now(),
-      kmh: Number.isFinite(speed) ? Math.max(0, speed * 3.6) : null,
+      // Milliseconds on this tracker's own clock, which starts at the first fix and grows by ms.
+      time: previous ? previous.time + ms : now,
+      timestamp: position.timestamp,
+      receivedAt: now,
+      gpsClock,
+      ms,
+      accuracy,
+      kmh: Number.isFinite(speed) ? Math.max(0, speed * 3.6) : stopped ? 0 : null,
       altitude: Number.isFinite(altitude) ? altitude : null,
       heading,
       latitude,
       longitude,
     };
-    const previous = this.#previous;
-    // The same fix delivered twice (cached position) carries no new information.
-    if (previous && fix.time - previous.time < 200) return;
+    const sinceDelivery = now - this.#deliveredAt;
+    this.#deliveredAt = now;
+    // The same fix delivered twice carries no new information. A browser that repeats fixes many times a second still
+    // measures the speed about once a second: an unchanged speed waits for the next change, or that change would
+    // seem to happen within a fraction of a second.
+    if (previous && (ms < 200 || (fix.kmh === previous.kmh && sinceDelivery < 700 && ms < 1500))) return;
     this.#error = "";
 
     if (fix.kmh !== null) {
@@ -183,6 +222,7 @@ export default class GpsTracker {
    * One step of a run's state machine: idle -> armed (standing for 0-100, below 60 for 60-100) -> running -> idle.
    * Fixes come about once a second, so the moments the speed passes the start and finish marks are interpolated
    * between two fixes; without that a time could be a whole second off.
+   * The mode with splits also starts while driving, at the first 10 km/h mark passed (a rolling run, with from set).
    */
   #stepRun(mode, run, previous, fix) {
     const gap = fix.time - previous.time;
@@ -209,16 +249,15 @@ export default class GpsTracker {
       }
       if (gap > MAX_RUN_FIX_GAP_MS || fix.kmh < next.maxKmh - RUN_DROP_KMH || fix.time - next.start > mode.limitMs) {
         if (mode.splitKmh) {
-          this.#lastSplits = { ...this.#lastSplits, times: next.splits, active: false };
-          if (next.splits.length * mode.splitKmh >= MIN_LAUNCH_KMH) this.#saveLaunch();
+          this.#showSplits(mode, next, false);
+          const reached = next.splits.length * mode.splitKmh;
+          if (next.from ? reached - next.from >= MIN_ROLLING_KMH : reached >= MIN_LAUNCH_KMH) this.#saveLaunch();
         }
         return { phase: "idle" };
       }
       if (mode.splitKmh) {
-        for (let kmh = (next.splits.length + 1) * mode.splitKmh; kmh <= Math.min(fix.kmh, mode.to); kmh += mode.splitKmh) {
-          next.splits = [...next.splits, GpsTracker.#crossing(previous, fix, kmh) - next.start];
-        }
-        this.#lastSplits = { ...this.#lastSplits, times: next.splits, active: fix.kmh < mode.to };
+        next.splits = GpsTracker.#addSplits(mode, next, previous, fix);
+        this.#showSplits(mode, next, fix.kmh < mode.to);
       }
       if (mode.distanceM) {
         const segment = ((previous.kmh + fix.kmh) / 2 / 3.6) * (gap / 1000);
@@ -233,26 +272,59 @@ export default class GpsTracker {
       } else if (fix.kmh >= mode.to) {
         const end = GpsTracker.#crossing(previous, fix, mode.to);
         if (mode.splitKmh) this.#saveLaunch();
-        this.#saveRun(mode, end - next.start);
+        if (!next.from) this.#saveRun(mode, end - next.start);
         return { phase: "idle" };
       }
       return { ...next, maxKmh: Math.max(next.maxKmh, fix.kmh) };
     }
 
-    const armed = mode.from === 0 ? fix.kmh <= STAND_KMH : fix.kmh < mode.from;
+    const isReady = ({ kmh }) => (mode.from === 0 ? kmh <= STAND_KMH : kmh < mode.from);
+    const armed = isReady(fix);
+    // A standing car may send no fixes at all, so a launch is accepted after any gap.
+    const gapOk = gap <= MAX_RUN_FIX_GAP_MS || mode.from === 0;
     // A speed already past the finish within one fix is too coarse to time.
     const pastFinish = mode.to !== undefined && fix.kmh >= mode.to;
-    if (run.phase === "armed" && !armed && gap <= MAX_RUN_FIX_GAP_MS && !pastFinish) {
+    if (isReady(previous) && !armed && gapOk && !pastFinish) {
       const started = { phase: "running", maxKmh: fix.kmh };
       if (mode.splitKmh) {
         started.splits = [];
-        this.#lastSplits = { times: [], active: true, at: Date.now() };
+        started.at = Date.now();
+        this.#showSplits(mode, started, true);
       }
       return mode.from === 0
-        ? { ...started, start: previous.time, launch: fix }
+        ? { ...started, start: Math.max(previous.time, fix.time - MAX_RUN_FIX_GAP_MS), launch: fix }
         : { ...started, start: GpsTracker.#crossing(previous, fix, mode.from) };
     }
+    const mark = mode.splitKmh && (Math.floor(previous.kmh / mode.splitKmh) + 1) * mode.splitKmh;
+    if (mark && gap <= MAX_RUN_FIX_GAP_MS && mark <= fix.kmh && !pastFinish) {
+      const rolling = {
+        phase: "running",
+        maxKmh: fix.kmh,
+        at: Date.now(),
+        from: mark,
+        start: GpsTracker.#crossing(previous, fix, mark),
+        splits: [...Array(mark / mode.splitKmh - 1).fill(null), 0],
+      };
+      rolling.splits = GpsTracker.#addSplits(mode, rolling, previous, fix);
+      this.#showSplits(mode, rolling, true);
+      return rolling;
+    }
     return { phase: armed ? "armed" : "idle" };
+  }
+
+  /** The run's splits with the marks passed between the two fixes added. */
+  static #addSplits(mode, run, previous, fix) {
+    const splits = [...run.splits];
+    for (let kmh = (splits.length + 1) * mode.splitKmh; kmh <= Math.min(fix.kmh, mode.to); kmh += mode.splitKmh) {
+      splits.push(GpsTracker.#crossing(previous, fix, kmh) - run.start);
+    }
+    return splits;
+  }
+
+  /** Publishes a run as the current launch. A rolling run has nothing to show before its first full step. */
+  #showSplits(mode, { at, from, splits }, active) {
+    if (from && splits.length * mode.splitKmh === from) return;
+    this.#lastSplits = { at, ...(from && { from }), splits: splits.map((ms) => (ms === null ? null : GpsTracker.#toSeconds(ms))), active };
   }
 
   /** Time at which the speed passed kmh, assuming it changed evenly between the two fixes. */
@@ -266,12 +338,13 @@ export default class GpsTracker {
 
   /** Saves the splits of the launch that has just ended. A launch that holds a record outlives the cap. */
   #saveLaunch() {
-    const { at, times } = this.#lastSplits;
-    const launches = [{ at, splits: times.map(GpsTracker.#toSeconds) }, ...this.#storage.getLaunches()];
-    const best = bestSplits(launches);
-    this.#storage.saveLaunches(
-      launches.filter(({ splits }, index) => index < MAX_SAVED_RUNS || splits.some((seconds, split) => seconds === best[split])),
-    );
+    const { active, ...launch } = this.#lastSplits;
+    const launches = [launch, ...this.#storage.getLaunches()];
+    const isRecord = [false, true].map((byStep) => {
+      const best = bestSplits(launches, byStep);
+      return (saved) => splitTimes(saved, byStep).some((seconds, index) => seconds === best[index]);
+    });
+    this.#storage.saveLaunches(launches.filter((saved, index) => index < MAX_SAVED_RUNS || isRecord.some((check) => check(saved))));
     this.#savedRuns += 1;
   }
 
