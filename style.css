@@ -1294,6 +1294,8 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    /* The title lies on the video, which is dark around the picture in both themes. */
+    color: white;
     font-size: 1.05rem;
     font-weight: 500;
     text-shadow: 0 2px 8px color-mix(in srgb, black 70%, transparent);
