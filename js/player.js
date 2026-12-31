@@ -20,6 +20,14 @@ const AUTO_PLAY_MODE = Object.freeze({
 	PRESERVE: 'preserve',
 });
 
+const JELLYFIN_QUALITY_OPTIONS = Object.freeze([
+	{value: '360', label: '360p - 1 Mbps'},
+	{value: '480', label: '480p - 2.5 Mbps'},
+	{value: '720', label: '720p - 5 Mbps'},
+	{value: '1080', label: '1080p - 8 Mbps'},
+	{value: 'direct', label: 'Direct'},
+]);
+
 const TRANSITION_MODE = Object.freeze({
 	INITIAL_LOAD: 'initial-load',
 	SEEK: 'seek',
@@ -779,7 +787,13 @@ export default class PlayerController {
 		const qualitySelect = this.dom.videoControls?.qualitySelect;
 		if(!qualitySelect) return;
 
-		if(this.sourceMode === SOURCE_MODE.JELLYFIN) {
+		const qualities = this.sourceContext?.qualities || [];
+		if(qualities.length > 1) {
+			qualitySelect.setOptions(qualities.map(({id, label}) => ({value: id, label})));
+			qualitySelect.value = this.sourceContext.quality;
+			qualitySelect.show();
+		} else if(this.sourceMode === SOURCE_MODE.JELLYFIN) {
+			qualitySelect.setOptions(JELLYFIN_QUALITY_OPTIONS);
 			qualitySelect.show();
 			qualitySelect.value = String(this.selectedQuality);
 		} else {
@@ -976,15 +990,49 @@ export default class PlayerController {
 		});
 	}
 
+	_openDirect({url, audioUrl}) {
+		return this.sourceFactory.createDirectBundle({
+			url,
+			audioUrl,
+			selectedTrackId: this.sourceContext.directAudioTrackId || '',
+			fetchFn: this.sourceContext.fetchFn,
+		});
+	}
+
+	/** Opens the chosen quality, or the lowest one when this browser or the server cannot play it. */
+	async _openQuality() {
+		const context = this.sourceContext;
+		// A seek reopens the source that already played.
+		if(context.source) return this._openDirect(context.source);
+
+		const {qualities} = context;
+		const chosen = this.sourceFactory.pickQuality(qualities, context.quality);
+		const attempts = chosen.sources.map((source) => ({source, id: chosen.id}));
+		if(chosen !== qualities[0]) attempts.push({source: qualities[0].sources[0], id: qualities[0].id});
+
+		let lastError = null;
+		for(const {source, id} of attempts) {
+			try {
+				const bundle = await this._openDirect(source);
+				if(!(await canDecodeTrack(bundle.videoTrack))) throw new Error('Video track cannot be decoded by current browser.');
+				context.source = source;
+				context.quality = id;
+				return bundle;
+			} catch(error) {
+				console.warn(`[Player] ${id}p source failed`, error);
+				lastError = error;
+			}
+		}
+		throw lastError;
+	}
+
 	async _prepareSourceForStart(startSeconds = 0, options = {refreshSubtitles: false}) {
 		let bundle = null;
 
 		if(this.sourceMode === SOURCE_MODE.DIRECT) {
-			bundle = await this.sourceFactory.createDirectBundle({
-				url: this.sourceContext.url,
-				selectedTrackId: this.sourceContext.directAudioTrackId || '',
-				fetchFn: this.sourceContext.fetchFn,
-			});
+			bundle = this.sourceContext.qualities
+				? await this._openQuality()
+				: await this._openDirect({url: this.sourceContext.url});
 
 			this.selectedDirectTrackId = bundle.selectedAudioTrackId;
 			this.availableAudioTracks = bundle.audioTracks;
@@ -1225,12 +1273,16 @@ export default class PlayerController {
 		const nextQuality = this.sourceFactory.normalizeQualityId(rawQuality);
 		this.selectedQuality = nextQuality;
 		this.storage.savePreferredQualityId(nextQuality);
-		this._syncQualityUi();
+		if(this.sourceMode === SOURCE_MODE.JELLYFIN) this._syncQualityUi();
 
-		if(!this.loaded || this.sourceMode !== SOURCE_MODE.JELLYFIN || !this.sourceContext) return;
+		if(!this.loaded || !this.sourceContext) return;
+		if(this.sourceMode !== SOURCE_MODE.JELLYFIN && !this.sourceContext.qualities) return;
 		if(nextQuality === this.sourceContext.quality) return;
 
 		this.sourceContext.quality = nextQuality;
+		this.sourceContext.source = null;
+		// Each separate audio file has its own track ids.
+		if(this.sourceContext.qualities) this.sourceContext.directAudioTrackId = '';
 		await this._runTransition({
 			targetSec: this.getPlaybackTime(),
 			mode: TRANSITION_MODE.QUALITY_SWITCH,
@@ -1262,7 +1314,8 @@ export default class PlayerController {
 
 	/**
 	 * @param {string} videoUrl direct file or HLS playlist URL (live playlists are detected automatically)
-	 * @param {{title?: string, sourceType?: string, thumbnailUrl?: string, historyId?: string}} options
+	 * @param {{title?: string, sourceType?: string, thumbnailUrl?: string, historyId?: string, qualities?: Array}} options
+	 *   qualities: [{id, label, sources: [{url, audioUrl?}]}], lowest first, played instead of videoUrl with a quality menu
 	 *   historyId: stable key for history and resume when the source URL expires (Invidious stream links)
 	 */
 	async loadVideo(videoUrl, options = {}) {
@@ -1290,6 +1343,7 @@ export default class PlayerController {
 			directAudioTrackId: '',
 			quality: this.selectedQuality,
 			fetchFn: options.fetchFn,
+			qualities: options.qualities,
 		}, {
 			url: historyId,
 			title,

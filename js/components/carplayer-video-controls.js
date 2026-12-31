@@ -34,11 +34,7 @@ export default class CarplayerVideoControls extends HTMLElement {
 
                 <div class="player-stream-controls">
                     <carplayer-custom-select id="qualitySelect" title="Video Quality" value="720" class="hidden">
-                        <option value="360">360p - 1 Mbps</option>
-                        <option value="480">480p - 2.5 Mbps</option>
-                        <option value="720" selected>720p - 5 Mbps</option>
-                        <option value="1080">1080p - 8 Mbps</option>
-                        <option value="direct">Direct</option>
+                        <!-- Options injected by JS -->
                     </carplayer-custom-select>
 
                     <carplayer-custom-select id="audioTrackSelect" title="Audio Track" value="" class="hidden">

@@ -137,7 +137,7 @@ export default class InvidiousController {
 
     let stream;
     try {
-      stream = await this.#client.getStreamUrl(videoId);
+      stream = await this.#client.getStream(videoId);
     } catch (error) {
       console.error("[Invidious] stream lookup failed", error);
       alert(`Cannot play this video: ${error.message}`);
@@ -145,7 +145,8 @@ export default class InvidiousController {
     }
 
     // The stream link expires, so history keeps the watch URL, which also survives a change of instance.
-    await this.#player.loadVideo(stream.url, {
+    await this.#player.loadVideo(stream.qualities[0].sources[0].url, {
+      qualities: stream.qualities,
       title: title || stream.title || `Video ${videoId}`,
       sourceType: "invidious",
       thumbnailUrl: this.#client.thumbnailUrl(videoId),

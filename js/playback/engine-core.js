@@ -348,14 +348,31 @@ export class SourceFactory {
 		return QUALITY_PROFILE_MAP[this.normalizeQualityId(qualityId)] || QUALITY_PROFILE_MAP['720'];
 	}
 
-	/** @param {{url: string, selectedTrackId?: string, fetchFn?: typeof fetch}} options fetchFn routes every request (playlists and segments) through a proxy */
-	async createDirectBundle({url, selectedTrackId = '', fetchFn = undefined}) {
+	/**
+	 * The quality to play for a wanted one: the same, else the next lower, else the lowest. "direct" is the highest.
+	 * @param {Array<{id: string}>} qualities lowest first
+	 */
+	pickQuality(qualities, wantedId) {
+		const wanted = Number(wantedId) || Infinity;
+		return qualities.filter((quality) => Number(quality.id) <= wanted).pop() || qualities[0];
+	}
+
+	/**
+	 * @param {{url: string, audioUrl?: string, selectedTrackId?: string, fetchFn?: typeof fetch}} options
+	 *   audioUrl: separate audio file for a video-only url
+	 *   fetchFn routes every request (playlists and segments) through a proxy
+	 */
+	async createDirectBundle({url, audioUrl = '', selectedTrackId = '', fetchFn = undefined}) {
 		await loadMediabunny();
-		const {input, videoTrack} = await this.#openDirectInput(url, fetchFn);
+		const [{input, videoTrack}, audioInput] = await Promise.all([
+			this.#openDirectInput(url, fetchFn),
+			audioUrl ? this.#openDirectInput(audioUrl, fetchFn).then((opened) => opened.input) : null,
+		]);
+		const audioSource = audioInput || input;
 		const pairableAudioTrack = typeof videoTrack?.getPrimaryPairableAudioTrack === 'function'
 			? await videoTrack.getPrimaryPairableAudioTrack()
 			: null;
-		const primaryAudioTrack = pairableAudioTrack || await input.getPrimaryAudioTrack();
+		const primaryAudioTrack = pairableAudioTrack || await audioSource.getPrimaryAudioTrack();
 
 		const isLive = typeof videoTrack?.isLive === 'function' ? await videoTrack.isLive() : false;
 		let durationSec = 0;
@@ -366,11 +383,12 @@ export class SourceFactory {
 			const refreshInterval = Number(await videoTrack.getLiveRefreshInterval()) || 4;
 			liveStartSec = Math.max(0, knownDuration - 2 * refreshInterval);
 		} else {
-			durationSec = await input.computeDuration();
+			// computeDuration() downloads a whole fragmented MP4, so separate files use the duration they declare.
+			durationSec = (audioInput && await videoTrack?.getDurationFromMetadata()) || await input.computeDuration();
 		}
 
-		const allAudio = typeof input.getAudioTracks === 'function'
-			? ((await input.getAudioTracks()) || [])
+		const allAudio = typeof audioSource.getAudioTracks === 'function'
+			? ((await audioSource.getAudioTracks()) || [])
 			: (primaryAudioTrack ? [primaryAudioTrack] : []);
 
 		const dedupedAudio = [];

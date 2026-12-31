@@ -2,13 +2,21 @@
  * Reads videos from the API of the user's own Invidious instance (https://docs.invidious.io/api/).
  *
  * The instance answers /api/v1 with CORS headers, and `local=true` makes it serve the video bytes itself, so no
- * CORS proxy is needed. Only files with audio and video together ("formatStreams") are played.
+ * CORS proxy is needed. The file with audio and video together ("formatStreams") is 360p; higher qualities pair a
+ * video file with an audio file ("adaptiveFormats").
  *
  *   searchVideos(query) -> { videos: [{ id, title, durationText, thumbnailUrl, channelName, viewCountText }] }
  *   popularVideos() -> the same shape: newest videos of the channels the instance's users subscribe to
- *   getStreamUrl(videoId) -> { url, title } of one MP4 file with audio and video
+ *   getStream(videoId) -> { title, qualities: [{ id, label, sources: [{ url, audioUrl? }] }] }, lowest quality first,
+ *     each with its sources in the order to try them
  */
 const VIDEO_ID_PATTERN = /^[\w-]{11}$/;
+// Video-only files (itags) per quality, best first. WebM (VP9) carries a seek index, while seeking in the MP4 files
+// (H.264) reads through everything before the target: 1.4 MB against 53 MB in a 10 minute 720p video. 30 fps goes
+// before 60 fps to spare the car's CPU. Vertical and unusually wide videos use the same itags.
+const VIDEO_ITAGS = { 360: [243, 134], 480: [244, 135], 720: [247, 302, 136, 298], 1080: [248, 303, 137, 299] };
+// Opus in WebM, then AAC in MP4.
+const AUDIO_ITAGS = [251, 140];
 
 /**
  * Instance address typed with or without https://; "" when it is not a web address. The path stays: a reverse proxy
@@ -63,13 +71,28 @@ export default class InvidiousClient {
     return { videos: this.#toVideos(await this.#get("popular", {})) };
   }
 
-  async getStreamUrl(videoId) {
+  async getStream(videoId) {
     if (!VIDEO_ID_PATTERN.test(String(videoId || ""))) throw new Error("Invalid video id.");
     const data = await this.#get(`videos/${videoId}`, { local: "true" });
     if (data?.liveNow) throw new Error("Live streams are not supported.");
-    const format = bestFormat(data?.formatStreams);
-    if (!format) throw new Error(data?.error || "The instance returned no file with both audio and video.");
-    return { url: this.#onInstance(format.url), title: String(data.title || "") };
+    const qualities = this.#toQualities(data);
+    if (!qualities.length) throw new Error(data?.error || "The instance returned no playable file.");
+    return { title: String(data.title || ""), qualities };
+  }
+
+  #toQualities({ formatStreams, adaptiveFormats }) {
+    const adaptive = (adaptiveFormats || []).filter((format) => format?.url);
+    const byItag = (itag) => adaptive.filter((format) => Number(format.itag) === itag);
+    const audio = pickAudio(AUDIO_ITAGS.flatMap(byItag));
+    const muxed = (formatStreams || []).find((format) => format?.url && Number(format.itag) === 18);
+    return Object.entries(VIDEO_ITAGS)
+      .map(([id, itags]) => {
+        const videos = audio ? itags.flatMap((itag) => byItag(itag).slice(0, 1)) : [];
+        const sources = videos.map((video) => ({ url: this.#onInstance(video.url), audioUrl: this.#onInstance(audio.url) }));
+        if (id === "360" && muxed) sources.unshift({ url: this.#onInstance(muxed.url) });
+        return { id, label: `${id}p`, sources };
+      })
+      .filter((quality) => quality.sources.length);
   }
 
   async #get(endpoint, params) {
@@ -113,9 +136,14 @@ export default class InvidiousClient {
   }
 }
 
-function bestFormat(formats) {
-  const height = (format) => parseInt(format.resolution || format.qualityLabel, 10) || 0;
-  return (formats || []).filter((format) => format?.url).sort((a, b) => height(b) - height(a))[0];
+/** The original language rather than a dub, and the plain mix rather than the one with compressed volume (drc). */
+function pickAudio(formats) {
+  const penalty = ({ url }) => {
+    const tags = new URL(url, "https://instance.invalid").searchParams.get("xtags") || "";
+    const dubbed = /acont=/.test(tags) && !/acont=original/.test(tags);
+    return (dubbed ? 2 : 0) + (/drc=1/.test(tags) ? 1 : 0);
+  };
+  return [...formats].sort((a, b) => penalty(a) - penalty(b))[0];
 }
 
 function formatDuration(value) {
