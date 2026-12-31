@@ -8,6 +8,9 @@ export default class InvidiousController {
   #player;
   #view;
   #client;
+  // Grows with every list request, so a slow answer cannot replace a newer list.
+  #listToken = 0;
+  #showsSearch = false;
 
   constructor({ app, storage, share, player }) {
     this.#app = app;
@@ -42,7 +45,11 @@ export default class InvidiousController {
     });
     this.#view.addEventListener("play-invidious", (event) => this.#play(event.detail.id, event.detail.title));
     this.#view.addEventListener("view-change", () => this.#syncRelayQr());
-    document.addEventListener("tab-change", () => this.#syncRelayQr());
+    this.#view.addEventListener("search-clear", () => void this.#showPopular());
+    document.addEventListener("tab-change", (event) => {
+      this.#syncRelayQr();
+      if (event.detail.tab === "invidious" && !this.#showsSearch) void this.#showPopular();
+    });
 
     document.getElementById("btnSendInvidiousConfig")?.addEventListener("click", async () => {
       const input = document.getElementById("mobileInvidiousInput");
@@ -79,9 +86,25 @@ export default class InvidiousController {
     this.#storage.saveInvidiousConfig(config);
     this.#client = new InvidiousClient(config);
     this.#view?.setConfig(config);
+    void this.#showPopular();
     if (options.fromPhone) {
       document.dispatchEvent(new CustomEvent("request-tab", { detail: { tab: "invidious" } }));
     }
+  }
+
+  /** Shown while the search field is empty. An instance can turn this list off, so a failure only leaves the hint. */
+  async #showPopular() {
+    this.#showsSearch = false;
+    const token = ++this.#listToken;
+    if (!this.#client.isConfigured) return;
+    this.#view.showResults({ loading: "Loading popular videos..." });
+    let videos = [];
+    try {
+      ({ videos } = await this.#client.popularVideos());
+    } catch (error) {
+      console.warn("[Invidious] popular videos failed", error);
+    }
+    if (token === this.#listToken) this.#view.showResults({ videos, heading: "Popular" });
   }
 
   async #search(query) {
@@ -91,12 +114,16 @@ export default class InvidiousController {
       return;
     }
 
-    this.#view.showResults({ loading: true });
+    this.#showsSearch = true;
+    const token = ++this.#listToken;
+    this.#view.showResults({ loading: "Searching Invidious..." });
     try {
       const { videos } = await this.#client.searchVideos(query);
+      if (token !== this.#listToken) return;
       this.#view.showResults({ videos, empty: "No results found." });
     } catch (error) {
       console.error("[Invidious] search failed", error);
+      if (token !== this.#listToken) return;
       this.#view.showResults({ error: `Search failed: ${error.message}` });
     }
   }

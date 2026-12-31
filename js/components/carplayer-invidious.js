@@ -4,7 +4,7 @@ import VideoTileRenderer from "../video-tile-renderer.js";
  * <carplayer-invidious> - Invidious tab: instance setup card or search + results.
  *
  * Methods: setConfig({instanceUrl}), showResults(state)
- * Events: 'save-config' {instanceUrl}, 'search' {query},
+ * Events: 'save-config' {instanceUrl}, 'search' {query}, 'search-clear' (search field emptied),
  *         'play-invidious' {id, title}, 'edit-config'
  */
 export default class CarplayerInvidious extends HTMLElement {
@@ -48,6 +48,7 @@ export default class CarplayerInvidious extends HTMLElement {
               <span class="icon icon--md icon-mask icon-mask--settings" aria-hidden="true"></span>
             </button>
           </div>
+          <h2 class="video-grid__heading hidden" data-role="heading"></h2>
           <div class="video-grid" data-role="results"></div>
         </div>
       </div>
@@ -64,7 +65,10 @@ export default class CarplayerInvidious extends HTMLElement {
     this.querySelector('[data-role="search-form"]').addEventListener("submit", (event) => {
       event.preventDefault();
       const query = event.target.elements.invidious_query.value.trim();
-      if (query) this.dispatchEvent(new CustomEvent("search", { detail: { query } }));
+      this.dispatchEvent(query ? new CustomEvent("search", { detail: { query } }) : new CustomEvent("search-clear"));
+    });
+    this.querySelector('[name="invidious_query"]').addEventListener("input", (event) => {
+      if (!event.target.value) this.dispatchEvent(new CustomEvent("search-clear"));
     });
     this.querySelector('[data-role="results"]').addEventListener("click", (event) => {
       const tile = event.target.closest('[data-play-type="invidious"]');
@@ -91,11 +95,15 @@ export default class CarplayerInvidious extends HTMLElement {
     this.#showSetup(!this.#configured);
   }
 
-  /** @param {{loading?: boolean, error?: string, videos?: Array, empty?: string}} state */
-  showResults({ loading = false, error = "", videos = [], empty = "" }) {
+  /** @param {{loading?: string, heading?: string, error?: string, videos?: Array, empty?: string}} state */
+  showResults({ loading = "", heading = "", error = "", videos = [], empty = "" }) {
     const container = this.querySelector('[data-role="results"]');
+    const headingElement = this.querySelector('[data-role="heading"]');
+    headingElement.textContent = heading;
+    headingElement.classList.toggle("hidden", !heading || !videos.length);
     if (loading) {
-      container.innerHTML = '<div class="text-empty-state"><div class="loader loader-inline is-visible"></div><div class="loader-text">Searching Invidious...</div></div>';
+      container.innerHTML = '<div class="text-empty-state"><div class="loader loader-inline is-visible"></div><div class="loader-text"></div></div>';
+      container.querySelector(".loader-text").textContent = loading;
       return;
     }
     if (error || !videos.length) {

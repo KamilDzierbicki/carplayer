@@ -5,6 +5,7 @@
  * CORS proxy is needed. Only files with audio and video together ("formatStreams") are played.
  *
  *   searchVideos(query) -> { videos: [{ id, title, durationText, thumbnailUrl, channelName, viewCountText }] }
+ *   popularVideos() -> the same shape: newest videos of the channels the instance's users subscribe to
  *   getStreamUrl(videoId) -> { url, title } of one MP4 file with audio and video
  */
 const VIDEO_ID_PATTERN = /^[\w-]{11}$/;
@@ -55,10 +56,11 @@ export default class InvidiousClient {
     const region = /-([a-z]{2})$/i.exec(navigator.language || "")?.[1];
     if (region) params.region = region.toUpperCase();
     const items = await this.#get("search", params);
-    const videos = (Array.isArray(items) ? items : [])
-      .filter((item) => item?.type === "video" && VIDEO_ID_PATTERN.test(String(item.videoId || "")))
-      .map((item) => this.#normalize(item));
-    return { videos };
+    return { videos: this.#toVideos(items) };
+  }
+
+  async popularVideos() {
+    return { videos: this.#toVideos(await this.#get("popular", {})) };
   }
 
   async getStreamUrl(videoId) {
@@ -90,6 +92,13 @@ export default class InvidiousClient {
   #onInstance(link) {
     const { pathname, search } = new URL(link, this.#instanceUrl);
     return `${this.#instanceUrl}${pathname}${search}`;
+  }
+
+  /** Search results also hold channels and playlists; "popular" entries have the type "shortVideo". */
+  #toVideos(items) {
+    return (Array.isArray(items) ? items : [])
+      .filter((item) => ["video", "shortVideo"].includes(item?.type) && VIDEO_ID_PATTERN.test(String(item.videoId || "")))
+      .map((item) => this.#normalize(item));
   }
 
   #normalize(item) {
