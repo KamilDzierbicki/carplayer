@@ -26,7 +26,8 @@ entertainment restrictions.
 
 - Play direct video links (.mp4, .webm, HLS .m3u8, live streams), typed in or sent from your phone ("Play link").
 - Play videos from your Jellyfin server and search its library; video codec and buffer are set in the Jellyfin tab.
-- Invidious: search and play videos from your own Invidious instance, through its API.
+- Invidious: search and play videos from your own Invidious instance, through its API. An instance behind a login can be opened
+  to the app with a secret path that your reverse proxy strips: `https://invidious.example/<key>`.
 - Heart button in the player saves the current video to Favorites.
 - Playback speed, captions, audio track and quality selection; live streams show a red "LIVE" badge.
 - Resume where you left off, and recent history on the History tab.

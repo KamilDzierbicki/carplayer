@@ -30,6 +30,7 @@ export default class CarplayerInvidious extends HTMLElement {
             </div>
             <ul class="setup-facts">
               <li>The instance needs an https:// address and its API turned on.</li>
+              <li>If it is behind a login, use an address with an access key: <b>https://invidious.example/key</b>.</li>
               <li>Videos go through the instance, so it must allow video proxying.</li>
               <li>Videos play in the best quality the instance offers as one file, usually 360p.</li>
             </ul>

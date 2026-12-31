@@ -9,13 +9,16 @@
  */
 const VIDEO_ID_PATTERN = /^[\w-]{11}$/;
 
-/** Origin of an instance address typed with or without https:// and a path; "" when it is not a web address. */
+/**
+ * Instance address typed with or without https://; "" when it is not a web address. The path stays: a reverse proxy
+ * can use it as an access key (https://invidious.example/<key>) for an instance that otherwise needs a login.
+ */
 export function normalizeInstanceUrl(value) {
   const text = String(value || "").trim();
   if (!text) return "";
   try {
     const url = new URL(/^[a-z][a-z\d+.-]*:\/\//i.test(text) ? text : `https://${text}`);
-    return ["http:", "https:"].includes(url.protocol) ? url.origin : "";
+    return ["http:", "https:"].includes(url.protocol) ? `${url.origin}${url.pathname.replace(/\/+$/, "")}` : "";
   } catch {
     return "";
   }
@@ -37,7 +40,7 @@ export default class InvidiousClient {
     try {
       const url = new URL(link);
       const id = url.searchParams.get("v") || "";
-      return url.origin === this.#instanceUrl && VIDEO_ID_PATTERN.test(id) ? id : "";
+      return url.origin === new URL(this.#instanceUrl).origin && VIDEO_ID_PATTERN.test(id) ? id : "";
     } catch {
       return "";
     }
