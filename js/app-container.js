@@ -8,7 +8,7 @@ import ShareController from "./share.js";
 import MainController from "./main-controller.js";
 import TabController from "./tabs.js";
 import DashboardController from "./dashboard.js";
-import TubeController from "./tube.js";
+import InvidiousController from "./invidious.js";
 import JellyfinTabController from "./jellyfin-tab.js";
 import IptvController from "./iptv.js";
 import RadioController from "./radio.js";
@@ -52,7 +52,7 @@ export default class AppContainer {
     this.#tabController = new TabController();
     this.#featureControllers = {
       dashboard: new DashboardController(featureDeps),
-      tube: new TubeController(featureDeps),
+      invidious: new InvidiousController(featureDeps),
       jellyfin: new JellyfinTabController(featureDeps),
       iptv: new IptvController(featureDeps),
       radio: new RadioController(featureDeps),
@@ -77,7 +77,7 @@ export default class AppContainer {
 
   start() {
     this.#mainController.init();
-    this.#featureControllers.tube.init();
+    this.#featureControllers.invidious.init();
     this.#featureControllers.jellyfin.init();
     this.#featureControllers.iptv.init();
     this.#featureControllers.radio.init();
@@ -99,7 +99,7 @@ export default class AppContainer {
     this.#shareController.setPlayerController(this.#playerController);
 
     this.#historyUI.setActions({
-      // Keep the stored title and source of Tube / IPTV entries instead of deriving one from the URL.
+      // Keep the stored title and source of Invidious / IPTV entries instead of deriving one from the URL.
       playUrl: (url) => this.#playSaved(this.#storage.getHistory().find((entry) => entry.id === url) || { id: url }),
       playJellyfin: (itemId, title, serverBaseUrl) => this.#jellyfinService.load(itemId, title, serverBaseUrl),
       shareUrl: (url) => this.#shareController.shareVideo(url),
@@ -111,10 +111,10 @@ export default class AppContainer {
   #playSaved(entry) {
     const jellyfin = JellyfinService.parseSessionUrl(entry.id);
     if (jellyfin) return this.#jellyfinService.load(jellyfin.itemId, entry.title, jellyfin.serverBaseUrl);
-    // "youtube" is the source type of history entries saved before the rename.
-    const isTube = ["tube", "youtube"].includes(entry.sourceType);
-    const tubeId = isTube ? entry.id.match(this.#app.tubeLinkRegex)?.[1] : "";
-    if (tubeId) return this.#featureControllers.tube.play(tubeId, entry.title);
+    // "tube" and "youtube" are the source types of history entries saved before Invidious.
+    const isInvidious = ["invidious", "tube", "youtube"].includes(entry.sourceType);
+    const videoId = isInvidious ? entry.id.match(this.#app.videoLinkRegex)?.[1] : "";
+    if (videoId) return this.#featureControllers.invidious.play(videoId, entry.title);
     // IPTV goes through its controller, which routes HTTP channels through the CORS proxy.
     if (entry.sourceType === "iptv") {
       return this.#featureControllers.iptv.playUrl(entry.id, entry.title, entry.thumbnailUrl);

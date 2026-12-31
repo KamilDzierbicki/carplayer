@@ -1,7 +1,7 @@
 export default class CarPlayerCore {
 	#dom;
 	#state;
-	#tubeLinkRegex;
+	#videoLinkRegex;
 
 	constructor() {
 		const mediaView = document.getElementById("mediaView");
@@ -40,7 +40,7 @@ export default class CarPlayerCore {
 			clickTimeout: null,
 		};
 
-		this.#tubeLinkRegex =
+		this.#videoLinkRegex =
 			/(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/)([^"&?\/\s]{11})/;
 	}
 
@@ -52,8 +52,8 @@ export default class CarPlayerCore {
 		return this.#state;
 	}
 
-	get tubeLinkRegex() {
-		return this.#tubeLinkRegex;
+	get videoLinkRegex() {
+		return this.#videoLinkRegex;
 	}
 
 	openModal(id) {

@@ -4,6 +4,7 @@ export default class StorageService {
 
   constructor(app) {
     this.#app = app;
+    this.#moveTubeProxyToIptv();
   }
 
   setHistoryRenderer(historyRenderer) {
@@ -342,16 +343,12 @@ export default class StorageService {
     this.#writeJson("carplayer_todos", todos);
   }
 
-  getTubeConfig() {
-    return {
-      proxyUrl: "",
-      // carplayer_youtube is where the config lived before the rename.
-      ...(this.#readJson("carplayer_tube", null) || this.#readJson("carplayer_youtube", {})),
-    };
+  getInvidiousConfig() {
+    return { instanceUrl: "", ...this.#readJson("carplayer_invidious", {}) };
   }
 
-  saveTubeConfig(config) {
-    this.#writeJson("carplayer_tube", config);
+  saveInvidiousConfig(config) {
+    this.#writeJson("carplayer_invidious", config);
   }
 
   getIptvConfig() {
@@ -396,7 +393,7 @@ export default class StorageService {
 
   /**
    * Videos saved with the heart in the player: { id, title, sourceType, thumbnailUrl }, newest first. The id is the
-   * history id (link, Tube watch link or jellyfin-item://), so the dashboard plays it the way history does.
+   * history id (link, video watch link or jellyfin-item://), so the dashboard plays it the way history does.
    * Captured frame thumbnails are not copied: they are large and settings export sends every saved key.
    */
   getVideoFavorites() {
@@ -509,6 +506,18 @@ export default class StorageService {
     return typeof key === "string"
       && key.startsWith("carplayer_")
       && !["carplayer_history", "carplayer_positions", "carplayer_active_tab", "carplayer_accel_runs", "carplayer_launches"].includes(key);
+  }
+
+  /**
+   * The Tube tab, replaced by Invidious, kept a CORS proxy that IPTV and radio also used. It moves to the IPTV
+   * settings once, also after importing settings from a device that still has it.
+   */
+  #moveTubeProxyToIptv() {
+    const keys = ["carplayer_tube", "carplayer_youtube"];
+    const proxyUrl = keys.map((key) => this.#readJson(key, null)?.proxyUrl).find(Boolean);
+    const iptv = this.getIptvConfig();
+    if (proxyUrl && !iptv.corsProxy) this.saveIptvConfig({ ...iptv, corsProxy: proxyUrl });
+    keys.forEach((key) => localStorage.removeItem(key));
   }
 
   #readJson(key, fallback) {

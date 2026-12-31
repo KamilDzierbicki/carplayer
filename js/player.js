@@ -1263,7 +1263,7 @@ export default class PlayerController {
 	/**
 	 * @param {string} videoUrl direct file or HLS playlist URL (live playlists are detected automatically)
 	 * @param {{title?: string, sourceType?: string, thumbnailUrl?: string, historyId?: string}} options
-	 *   historyId: stable key for history and resume when the source URL expires (Tube stream links)
+	 *   historyId: stable key for history and resume when the source URL expires (Invidious stream links)
 	 */
 	async loadVideo(videoUrl, options = {}) {
 		if(!videoUrl) return;

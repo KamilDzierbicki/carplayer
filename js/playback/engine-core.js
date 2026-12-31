@@ -1012,7 +1012,10 @@ export class AudioMsePipeline {
 			packetSource?.close();
 			sampleSource?.close();
 			await output?.finalize();
-			await this.#appendChain;
+			// Chunks are appended one by one; ending the stream while some still wait would drop them.
+			while(isSessionCurrent(sessionToken) && (this.#flushRunning || this.#appendQueue.length)) {
+				await this.#delay(20);
+			}
 
 			if(isSessionCurrent(sessionToken) && this.#mediaSource && this.#mediaSource.readyState === 'open') {
 				try {

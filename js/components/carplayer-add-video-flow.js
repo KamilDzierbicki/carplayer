@@ -9,7 +9,7 @@ export default class CarplayerAddVideoFlow extends HTMLElement {
   }
 
   #render() {
-    // Same setup card as the Tube and IPTV tabs: link form on the left, phone QR code on the right.
+    // Same setup card as the Invidious and IPTV tabs: link form on the left, phone QR code on the right.
     this.innerHTML = `
       <carplayer-setup-card heading="Open a video" icon="link"
         note="Play a direct video link here, or send one from your phone."

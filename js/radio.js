@@ -10,7 +10,7 @@ const FALLBACK_AFTER_MS = 8000;
 // Favorites saved by earlier versions carry this reason; such stations now play over HTTPS or through the proxy.
 const OLD_HTTP_REASON = "Plain HTTP stream, blocked on this HTTPS page.";
 const NEEDS_PROXY_MESSAGE = "This station streams only over plain HTTP, which the browser blocks here. "
-  + "Add your CORS proxy in the Tube or IPTV settings to play it.";
+  + "Add your CORS proxy in the IPTV settings to play it.";
 
 // Stations missing from radio-browser.info. They only join search results that match their name: nothing is shown
 // or added to "My stations" without the user's search and tap.
@@ -278,7 +278,7 @@ export default class RadioController {
    */
   #streamUrls(url) {
     if (window.location.protocol !== "https:" || !url.startsWith("http:")) return [url];
-    const proxy = this.#storage.getTubeConfig().proxyUrl || this.#storage.getIptvConfig().corsProxy;
+    const proxy = this.#storage.getIptvConfig().corsProxy;
     const urls = [`https:${url.slice("http:".length)}`, ...(proxy ? [withCorsProxy(url, proxy)] : [])];
     const known = this.#workingUrls.get(url);
     return urls.includes(known) ? [known, ...urls.filter((entry) => entry !== known)] : urls;

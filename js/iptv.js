@@ -154,23 +154,13 @@ export default class IptvController {
       if (token !== this.#loadToken) return;
       console.warn("[IPTV] EPG failed", error);
       this.#view.setGuide(new Map());
-      this.#view.setStatus(`Program guide failed (${error.message}). Its server may block browsers: set a CORS proxy in IPTV settings or in the Tube tab.`, true);
+      this.#view.setStatus(`Program guide failed (${error.message}). Its server may block browsers: set a CORS proxy in IPTV settings.`, true);
     }
   }
 
-  /**
-   * Fetches directly, or through the IPTV CORS proxy when one is set. A server without CORS headers fails as a
-   * network error, so a direct fetch is retried once through the proxy saved in the Tube tab.
-   */
-  async #fetchAllowingProxy(url, corsProxy) {
-    if (corsProxy) return fetch(withCorsProxy(url, corsProxy));
-    try {
-      return await fetch(url);
-    } catch (error) {
-      const fallbackProxy = this.#storage.getTubeConfig().proxyUrl;
-      if (!fallbackProxy) throw error;
-      return fetch(withCorsProxy(url, fallbackProxy));
-    }
+  /** Fetches directly, or through the IPTV CORS proxy when one is set. */
+  #fetchAllowingProxy(url, corsProxy) {
+    return fetch(withCorsProxy(url, corsProxy));
   }
 
   async #loadGuide(url, corsProxy, earlyResponse = null) {
@@ -237,7 +227,7 @@ export default class IptvController {
     // An HTTPS page cannot load plain HTTP streams, so every request of such a channel goes through the CORS proxy.
     let fetchFn;
     if (window.location.protocol === "https:" && channel.url.startsWith("http:")) {
-      const proxy = this.#storage.getIptvConfig().corsProxy || this.#storage.getTubeConfig().proxyUrl;
+      const proxy = this.#storage.getIptvConfig().corsProxy;
       if (!proxy) {
         alert("This channel uses plain HTTP, which the browser blocks on an HTTPS page. Set a CORS proxy in IPTV settings to play it.");
         return;

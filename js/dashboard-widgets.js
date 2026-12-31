@@ -1547,7 +1547,7 @@ function jellyfinRowWidget({ id, title, load }) {
   };
 }
 
-const VIDEO_SOURCE_LABELS = { tube: "Tube", youtube: "Tube", iptv: "TV channel", jellyfin: "Jellyfin" };
+const VIDEO_SOURCE_LABELS = { invidious: "Invidious", tube: "Invidious", youtube: "Invidious", iptv: "TV channel", jellyfin: "Jellyfin" };
 
 /**
  * Favorites from every source in one row: videos saved with the heart in the player, IPTV channels and radio

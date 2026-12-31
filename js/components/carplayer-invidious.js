@@ -1,13 +1,13 @@
 import VideoTileRenderer from "../video-tile-renderer.js";
 
 /**
- * <carplayer-tube> - Tube tab: proxy setup card or search + results.
+ * <carplayer-invidious> - Invidious tab: instance setup card or search + results.
  *
- * Methods: setConfig({proxyUrl}), showResults(state)
- * Events: 'save-config' {proxyUrl}, 'search' {query},
- *         'play-tube' {id, title}, 'edit-config'
+ * Methods: setConfig({instanceUrl}), showResults(state)
+ * Events: 'save-config' {instanceUrl}, 'search' {query},
+ *         'play-invidious' {id, title}, 'edit-config'
  */
-export default class CarplayerTube extends HTMLElement {
+export default class CarplayerInvidious extends HTMLElement {
   #rendered = false;
   #configured = false;
 
@@ -18,20 +18,20 @@ export default class CarplayerTube extends HTMLElement {
     this.innerHTML = `
       <div class="tab-view">
         <div class="tab-view__setup hidden" data-role="setup">
-          <carplayer-setup-card heading="Connect Tube" icon="tube"
-            note="Tube blocks other websites, so search and videos go through your CORS proxy."
-            phone-step='Paste the proxy address and tap "Send to Car".'>
-            <label class="field-label">CORS proxy address
-              <carplayer-clearable-input data-field="proxyUrl" type="text" placeholder="https://proxy.example/?url={url}" class="field field--url"></carplayer-clearable-input>
+          <carplayer-setup-card heading="Connect Invidious" icon="invidious"
+            note="Search and videos come from your own Invidious instance."
+            phone-step='Paste the instance address and tap "Send to Car".'>
+            <label class="field-label">Instance address
+              <carplayer-clearable-input data-field="instanceUrl" type="url" placeholder="https://invidious.example" class="field field--url"></carplayer-clearable-input>
             </label>
             <div class="button-row">
-              <button class="btn btn--primary" data-action="save" type="button">Save proxy</button>
+              <button class="btn btn--primary" data-action="save" type="button">Save instance</button>
               <button class="btn btn--ghost hidden" data-action="cancel" type="button">Cancel</button>
             </div>
             <ul class="setup-facts">
-              <li><b>{url}</b> marks where the encoded address goes. Without it, the address is added at the end.</li>
-              <li>The proxy must forward POST requests and the Range header.</li>
-              <li>Videos play in 360p, the best quality Tube sends as one file.</li>
+              <li>The instance needs an https:// address and its API turned on.</li>
+              <li>Videos go through the instance, so it must allow video proxying.</li>
+              <li>Videos play in the best quality the instance offers as one file, usually 360p.</li>
             </ul>
           </carplayer-setup-card>
         </div>
@@ -40,10 +40,10 @@ export default class CarplayerTube extends HTMLElement {
           <div class="tab-toolbar">
             <form class="tab-search" data-role="search-form" autocomplete="on">
               <span class="icon icon--sm icon-mask icon-mask--search" aria-hidden="true"></span>
-              <input class="tab-search__input" name="tube_query" type="search" placeholder="Search Tube or paste a Tube link" />
+              <input class="tab-search__input" name="invidious_query" type="search" placeholder="Search Invidious or paste a video link" />
               <button class="btn btn--primary btn--compact" type="submit">Search</button>
             </form>
-            <button class="icon-btn" data-action="edit" type="button" title="Proxy settings" aria-label="Proxy settings">
+            <button class="icon-btn" data-action="edit" type="button" title="Instance settings" aria-label="Instance settings">
               <span class="icon icon--md icon-mask icon-mask--settings" aria-hidden="true"></span>
             </button>
           </div>
@@ -62,13 +62,13 @@ export default class CarplayerTube extends HTMLElement {
     });
     this.querySelector('[data-role="search-form"]').addEventListener("submit", (event) => {
       event.preventDefault();
-      const query = event.target.elements.tube_query.value.trim();
+      const query = event.target.elements.invidious_query.value.trim();
       if (query) this.dispatchEvent(new CustomEvent("search", { detail: { query } }));
     });
     this.querySelector('[data-role="results"]').addEventListener("click", (event) => {
-      const tile = event.target.closest('[data-play-type="tube"]');
+      const tile = event.target.closest('[data-play-type="invidious"]');
       if (!tile) return;
-      this.dispatchEvent(new CustomEvent("play-tube", {
+      this.dispatchEvent(new CustomEvent("play-invidious", {
         detail: { id: tile.dataset.videoId, title: decodeURIComponent(tile.dataset.videoTitle || "") },
       }));
     });
@@ -83,7 +83,7 @@ export default class CarplayerTube extends HTMLElement {
   }
 
   setConfig(config) {
-    this.#configured = Boolean(config.proxyUrl);
+    this.#configured = Boolean(config.instanceUrl);
     this.querySelectorAll("[data-field]").forEach((input) => {
       input.value = config[input.dataset.field] || "";
     });
@@ -94,7 +94,7 @@ export default class CarplayerTube extends HTMLElement {
   showResults({ loading = false, error = "", videos = [], empty = "" }) {
     const container = this.querySelector('[data-role="results"]');
     if (loading) {
-      container.innerHTML = '<div class="text-empty-state"><div class="loader loader-inline is-visible"></div><div class="loader-text">Searching Tube...</div></div>';
+      container.innerHTML = '<div class="text-empty-state"><div class="loader loader-inline is-visible"></div><div class="loader-text">Searching Invidious...</div></div>';
       return;
     }
     if (error || !videos.length) {
@@ -105,7 +105,7 @@ export default class CarplayerTube extends HTMLElement {
       container.appendChild(message);
       return;
     }
-    container.replaceChildren(...videos.map((video) => VideoTileRenderer.createTubeSearchTile(video)));
+    container.replaceChildren(...videos.map((video) => VideoTileRenderer.createInvidiousSearchTile(video)));
   }
 
   #showSetup(visible) {
@@ -124,4 +124,4 @@ export default class CarplayerTube extends HTMLElement {
   }
 }
 
-customElements.define("carplayer-tube", CarplayerTube);
+customElements.define("carplayer-invidious", CarplayerInvidious);

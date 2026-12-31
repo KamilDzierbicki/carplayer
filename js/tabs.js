@@ -1,7 +1,7 @@
 import { DOCK_TABS } from "./components/carplayer-dock.js";
 
 /**
- * Switches setup-screen sections (Dashboard, History, Tube, IPTV, Radio, Link, Mirror).
+ * Switches setup-screen sections (Dashboard, History, Invidious, IPTV, Radio, Link, Mirror).
  * Other modules ask for a tab with `document.dispatchEvent(new CustomEvent("request-tab", {detail: {tab}}))`
  * and react to `tab-change` { tab, previous } on document.
  * The open tab lives in the URL hash (#iptv; the Dashboard has none), so a reload stays on it and the browser's

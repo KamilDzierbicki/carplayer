@@ -12,7 +12,7 @@ entertainment restrictions.
 
 1. Open your car's browser.
 2. Go to: <https://carplayer.oxyconit.com/>.
-3. Pick a tab in the dock at the bottom: Play link, Jellyfin, Tube, IPTV, Radio or Mirror screen.
+3. Pick a tab in the dock at the bottom: Play link, Jellyfin, Invidious, IPTV, Radio or Mirror screen.
 4. Type the link or settings on the car screen, or scan the QR code with your phone and send them from there.
 5. Watch or listen. The app keeps playing while the car is in Drive.
 
@@ -26,7 +26,7 @@ entertainment restrictions.
 
 - Play direct video links (.mp4, .webm, HLS .m3u8, live streams), typed in or sent from your phone ("Play link").
 - Play videos from your Jellyfin server and search its library; video codec and buffer are set in the Jellyfin tab.
-- Tube: search and play videos through a CORS proxy you host yourself.
+- Invidious: search and play videos from your own Invidious instance, through its API.
 - Heart button in the player saves the current video to Favorites.
 - Playback speed, captions, audio track and quality selection; live streams show a red "LIVE" badge.
 - Resume where you left off, and recent history on the History tab.
@@ -53,7 +53,7 @@ QR code sharing sends small payloads through a short-lived HTTP relay session:
 
 1. Car creates a relay session (`sessionId`, `readToken`, `writeToken`) with TTL.
 2. QR contains only `sessionId` + `writeToken`.
-3. Phone sends a payload (for example `video-url`, `jellyfin-config`, `iptv-config`, `radio-station`, `tube-config`,
+3. Phone sends a payload (for example `video-url`, `jellyfin-config`, `iptv-config`, `radio-station`, `invidious-config`,
    `redirect-url` or `settings-import`) to the relay.
 4. Car polls relay and consumes queued payloads. The relay keeps them in memory only, for at most 180 seconds.
 

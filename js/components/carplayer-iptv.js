@@ -54,7 +54,7 @@ export default class CarplayerIptv extends HTMLElement {
             </label>
             <details class="setup-advanced">
               <summary>Advanced: CORS proxy</summary>
-              <p class="section-note">Used for the playlist and the EPG when their server does not allow CORS. Without it, the proxy from the Tube tab is tried. Use {url} where the encoded address goes, or the address is appended at the end.</p>
+              <p class="section-note">Used for the playlist and the EPG when their server does not allow CORS, and for channels and radio stations that stream over plain HTTP. Use {url} where the encoded address goes, or the address is appended at the end.</p>
               <carplayer-clearable-input data-field="corsProxy" type="text" placeholder="https://proxy.example/?url={url}" class="field field--url"></carplayer-clearable-input>
             </details>
             <div class="button-row">

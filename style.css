@@ -2716,12 +2716,12 @@
     }
   }
 }
-/* ── Tabs, dashboard widgets, Tube, IPTV, radio, mirroring ───────── */
+/* ── Tabs, dashboard widgets, Invidious, IPTV, radio, mirroring ───────── */
 @layer components {
 
   .icon-mask--dashboard { -webkit-mask-image: url("icons/dashboard.svg"); mask-image: url("icons/dashboard.svg"); }
   .icon-mask--history { -webkit-mask-image: url("icons/history.svg"); mask-image: url("icons/history.svg"); }
-  .icon-mask--tube { -webkit-mask-image: url("icons/tube.svg"); mask-image: url("icons/tube.svg"); }
+  .icon-mask--invidious { -webkit-mask-image: url("icons/invidious.svg"); mask-image: url("icons/invidious.svg"); }
   .icon-mask--tv { -webkit-mask-image: url("icons/tv.svg"); mask-image: url("icons/tv.svg"); }
   .icon-mask--radio { -webkit-mask-image: url("icons/radio.svg"); mask-image: url("icons/radio.svg"); }
   .icon-mask--link { -webkit-mask-image: url("icons/link.svg"); mask-image: url("icons/link.svg"); }
@@ -2734,7 +2734,7 @@
   .icon-mask--drag { -webkit-mask-image: url("icons/drag.svg"); mask-image: url("icons/drag.svg"); }
   .icon-mask--transfer { -webkit-mask-image: url("icons/transfer.svg"); mask-image: url("icons/transfer.svg"); }
 
-  carplayer-tube,
+  carplayer-invidious,
   carplayer-iptv,
   carplayer-radio,
   carplayer-setup-card,
@@ -2923,7 +2923,7 @@
     }
   }
 
-  /* Setup card (Tube proxy, IPTV links, mirroring): glass card with a manual panel and a phone panel */
+  /* Setup card (Invidious instance, IPTV links, mirroring): glass card with a manual panel and a phone panel */
   .setup-card {
     position: relative;
     isolation: isolate;
@@ -3161,7 +3161,7 @@
     gap: var(--space-2);
   }
 
-  /* Toolbars and chips shared by Tube, IPTV and radio */
+  /* Toolbars and chips shared by Invidious, IPTV and radio */
   .tab-view {
     display: flex;
     flex-direction: column;

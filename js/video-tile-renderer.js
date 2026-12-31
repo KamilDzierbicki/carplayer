@@ -112,14 +112,14 @@ export default class VideoTileRenderer {
     return tile;
   }
 
-  static createTubeSearchTile({ id, title, durationText, thumbnailUrl, channelName, viewCountText }) {
+  static createInvidiousSearchTile({ id, title, durationText, thumbnailUrl, channelName, viewCountText }) {
     const safeTitle = String(title || "");
     const metaText = [channelName, viewCountText].filter(Boolean).join(" • ");
 
     const tile = document.createElement("div");
     tile.className = "video-tile";
     tile.setAttribute("data-action", "play-video");
-    tile.setAttribute("data-play-type", "tube");
+    tile.setAttribute("data-play-type", "invidious");
     tile.setAttribute("data-video-id", this.#escapeAttr(String(id || "")));
     tile.setAttribute("data-video-title", encodeURIComponent(safeTitle));
 

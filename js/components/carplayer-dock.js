@@ -9,7 +9,7 @@ export const DOCK_TABS = Object.freeze([
   { id: "dashboard", label: "Dashboard", icon: "dashboard" },
   { id: "history", label: "History", icon: "history" },
   { id: "jellyfin", label: "Jellyfin", icon: "library" },
-  { id: "tube", label: "Tube", icon: "tube" },
+  { id: "invidious", label: "Invidious", icon: "invidious" },
   { id: "iptv", label: "IPTV", icon: "tv" },
   { id: "radio", label: "Radio", icon: "radio" },
   { id: "link", label: "Play link", icon: "link" },

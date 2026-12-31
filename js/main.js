@@ -15,7 +15,7 @@ import "./components/carplayer-add-captions-flow.js";
 import "./components/carplayer-media-view.js";
 import "./components/carplayer-dock.js";
 import "./components/carplayer-setup-card.js";
-import "./components/carplayer-tube.js";
+import "./components/carplayer-invidious.js";
 import "./components/carplayer-jellyfin.js";
 import "./components/carplayer-iptv.js";
 import "./components/carplayer-radio.js";
