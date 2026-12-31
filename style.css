@@ -625,6 +625,7 @@
     border-radius: 0.3rem;
     padding: 0.15rem 0.35rem;
     background: color-mix(in srgb, black 75%, transparent);
+    color: white;
     font-size: 0.72rem;
     font-weight: 500;
   }
@@ -3192,6 +3193,12 @@
     display: flex;
     align-items: center;
     gap: var(--space-2);
+  }
+
+  .video-grid__heading {
+    margin: 0;
+    font-size: 1.15rem;
+    font-weight: 500;
   }
 
   .tab-search {
